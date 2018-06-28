@@ -82,10 +82,16 @@ class Space:
         self.next_id = 0
 
     def add_box(self, x, y, width, height, mass=None):
-        self.boxes.add(Box(x, y, width, height, mass))
+        if mass is None:
+            self.static_boxes.add(Box(x, y, width, height, mass))
+        else:
+            self.boxes.add(Box(x, y, width, height, mass))
 
     def add_circle(self, x, y, radius, mass=None):
-        self.circles.add(Circle(x, y, radius, mass))
+        if mass in None:
+            self.static_circles.add(Circle(x, y, radius, mass))
+        else:
+            self.circles.add(Circle(x, y, radius, mass))
 
     @_lru_cache()
     def _aabb_to_aabb(self, aabb1, aabb2):
