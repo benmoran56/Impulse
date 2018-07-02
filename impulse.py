@@ -79,105 +79,21 @@ class Circle:
         return x - r, y - r, x + r, y + r
 
 
-class QuadTree:
-    def __init__(self, bodies, region=None, depth=8):
-        """A Quad Tree implementation for static body collision detection.
-
-        :param bodies: A list of AABB tuples.
-        :param region: The region in which collisions will be checked.
-        :param depth: The current depth recursion. Maximum depth can be chosen.
-        """
-        self.nw = self.ne = self.se = self.sw = None
-
-        # If we've reached the maximum depth then insert all items into this quadrant.
-        depth -= 1
-        if depth == 0 or not bodies:
-            return
-
-        if not region:
-            region_left = min(bodies, key=lambda b: b.position.x).position.x
-            region_bottom = min(bodies, key=lambda b: b.position.y).position.y
-            r_body = max(bodies, key=lambda b: b.position.x)
-            region_right = r_body.position.x + r_body.width
-            t_body = max(bodies, key=lambda b: b.position.y)
-            region_top = t_body.position.y + t_body.height
-        else:
-            region_left, region_bottom, region_right, region_top = region
-
-        center_x = (region_left + region_right) // 2
-        center_y = (region_bottom + region_top) // 2
-
-        current_items = set()
-        nw_items = set()
-        ne_items = set()
-        se_items = set()
-        sw_items = set()
-
-        for body in bodies:
-            left, bottom, right, top = body.aabb
-
-            in_nw = top >= center_y and left <= center_x
-            in_sw = bottom <= center_y and left <= center_x
-            in_ne = top >= center_y and right >= center_x
-            in_se = bottom <= center_y and right >= center_x
-
-            # If it overlaps all 4 quadrants then insert it at the current
-            # depth, otherwise append it to a list to be inserted under every
-            # quadrant that it overlaps.
-            if in_nw and in_ne and in_se and in_sw:
-                current_items.add(body)
-            else:
-                if in_nw:
-                    nw_items.add(body)
-                if in_ne:
-                    ne_items.add(body)
-                if in_se:
-                    se_items.add(body)
-                if in_sw:
-                    sw_items.add(body)
-
-        # Create the sub-quadrants, recursively.
-        if nw_items:
-            self.nw = QuadTree(nw_items, (region_left, center_y, center_x, region_top), depth)
-        if ne_items:
-            self.ne = QuadTree(ne_items, (center_x, center_y, region_right, region_top), depth)
-        if se_items:
-            self.se = QuadTree(se_items, (center_x, region_bottom, region_right, center_y), depth)
-        if sw_items:
-            self.sw = QuadTree(sw_items, (region_left, region_bottom, center_x, center_y), depth)
-
-        self.center_x = center_x
-        self.center_y = center_y
-
-        # if current_items:
-        #     print(depth, current_items)
-
-
 class Space:
     def __init__(self, gravity=0):
         self.gravity = Vec2(x=0, y=gravity)
 
-        self.boxes = set()
-        self.circles = set()
-        self.static_boxes = set()
-        self.static_circles = set()
+        self.bodies = set()
+        self.static_bodies = set()
 
-    def add_box(self, box):
-        if not box.mass:
-            self.static_boxes.add(box)
+    def add_body(self, body):
+        if not body.mass:
+            self.static_bodies.add(body)
         else:
-            self.boxes.add(box)
-
-    def add_circle(self, circle):
-        if not circle.mass:
-            self.static_circles.add(circle)
-        else:
-            self.circles.add(circle)
+            self.bodies.add(body)
 
     @_lru_cache()
-    def _aabb_to_aabb(self, aabb1, aabb2):
-        aleft, atop, aright, abottom = aabb1
-        bleft, btop, bright, bbottom = aabb2
+    def _aabb_to_aabb(self, aleft, atop, aright, abottom, bleft, btop, bright, bbottom):
         return bleft < aright and bright > aleft and btop < abottom and bbottom > atop
 
     @_lru_cache()
@@ -201,24 +117,76 @@ class Space:
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
 
+    def quad_tree(self, bodies, region=None, depth=4):
+        depth -= 1
+        if depth == 0 or not bodies:
+            return
+
+        if not region:
+            region_left = min(bodies, key=lambda b: b.position.x).position.x
+            region_bottom = min(bodies, key=lambda b: b.position.y).position.y
+            r_body = max(bodies, key=lambda b: b.position.x)
+            region_right = r_body.position.x + r_body.width
+            t_body = max(bodies, key=lambda b: b.position.y)
+            region_top = t_body.position.y + t_body.height
+        else:
+            region_left, region_bottom, region_right, region_top = region
+
+        center_x = (region_left + region_right) // 2
+        center_y = (region_bottom + region_top) // 2
+
+        current_items = []
+        nw_items = set()
+        ne_items = set()
+        se_items = set()
+        sw_items = set()
+
+        for body in bodies:
+            left, bottom, right, top = body.aabb
+
+            in_nw = top >= center_y and left <= center_x
+            in_sw = bottom <= center_y and left <= center_x
+            in_ne = top >= center_y and right >= center_x
+            in_se = bottom <= center_y and right >= center_x
+
+            # If it overlaps all 4 quadrants, insert it at the current depth. Otherwise,
+            # append it to a list to be inserted under every quadrant that it overlaps.
+            if in_nw and in_ne and in_se and in_sw:
+                current_items.append(body)
+            else:
+                if in_nw:
+                    nw_items.add(body)
+                if in_ne:
+                    ne_items.add(body)
+                if in_se:
+                    se_items.add(body)
+                if in_sw:
+                    sw_items.add(body)
+
+        # Create the sub-quadrants, recursively.
+        if nw_items:
+            self.quad_tree(nw_items, (region_left, center_y, center_x, region_top), depth)
+        if ne_items:
+            self.quad_tree(ne_items, (center_x, center_y, region_right, region_top), depth)
+        if se_items:
+            self.quad_tree(se_items, (center_x, region_bottom, region_right, center_y), depth)
+        if sw_items:
+            self.quad_tree(sw_items, (region_left, region_bottom, center_x, center_y), depth)
+
+        # Collision check of all items in the current region:
+        for i, bodya in enumerate(current_items):
+            for bodyb in current_items[i+1:]:
+                print(self._aabb_to_aabb(*bodya.aabb, *bodyb.aabb))
+
+        # TODO: resolve collisions here, or return list of hits.
+
     def step(self, dt):
         # TODO: account for dt when calculating velocity
         gravity = self.gravity
 
-        for item in self.boxes:
+        for item in self.bodies:
             item.position += item.velocity
             item.velocity -= gravity * item.mass
 
-        for item in self.circles:
-            item.position += item.velocity
-            item.velocity -= gravity * item.mass
+        self.quad_tree(self.bodies)
 
-        for boxa in self.boxes:
-            for boxb in self.boxes:
-                if not boxa == boxb:
-                    # if self._aabb_to_aabb(boxa.aabb, boxb.aabb):
-                    #     boxa.position -= boxa.velocity * Vec2(1.1, 1.1) - boxb.velocity
-                    # print(_math.degrees(self._face_player(*boxa.position, *boxb.position)))
-                    pass
-
-        quadtree = QuadTree(bodies=self.boxes)
