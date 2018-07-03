@@ -92,17 +92,29 @@ class Space:
         else:
             self.bodies.add(body)
 
+    def create_box(self, x, y, width, height, mass=1):
+        box = Box(x, y, width, height, mass)
+        self.add_body(box)
+        return box
+
+    def create_circle(self, x, y, radius, mass=1):
+        circle = Circle(x, y, radius, mass)
+        self.add_body(circle)
+        return circle
+
     @_lru_cache()
-    def _aabb_to_aabb(self, aleft, atop, aright, abottom, bleft, btop, bright, bbottom):
-        return bleft < aright and bright > aleft and btop < abottom and bbottom > atop
+    def _aabb_to_aabb(self, aleft, abottom, aright, atop, bleft, bbottom, bright, btop):
+        """Return True if two AABBs overlap."""
+        return bleft < aright and bright > aleft and bbottom < atop and btop > abottom
 
     @_lru_cache()
     def _circle_to_circle(self, x1, y1, r1, x2, y2, r2):
+        """Return True if two Circles overlap."""
         return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
 
-    @_lru_cache()
-    def _aabb_to_circle(self, aabb, circle_x, circle_y, circle_r):
-        pass
+    # @_lru_cache()
+    # def _box_to_circle(self, aleft, abottom, aright, atop, circle_x, circle_y, circle_r):
+    # TODO: this
 
     @_lru_cache()
     def degrees_to_vec(self, degrees):
@@ -117,23 +129,25 @@ class Space:
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
 
-    def quad_tree(self, bodies, region=None, depth=4):
+    def _quad_tree(self, bodies, region=None, depth=4):
         depth -= 1
         if depth == 0 or not bodies:
             return
 
         if not region:
-            region_left = min(bodies, key=lambda b: b.position.x).position.x
-            region_bottom = min(bodies, key=lambda b: b.position.y).position.y
+            l_body = min(bodies, key=lambda b: b.position.x)
+            b_body = min(bodies, key=lambda b: b.position.y)
             r_body = max(bodies, key=lambda b: b.position.x)
-            region_right = r_body.position.x + r_body.width
             t_body = max(bodies, key=lambda b: b.position.y)
+            region_left = l_body.position.x
+            region_bottom = b_body.position.y
+            region_right = r_body.position.x + r_body.width
             region_top = t_body.position.y + t_body.height
         else:
             region_left, region_bottom, region_right, region_top = region
 
-        center_x = (region_left + region_right) // 2
-        center_y = (region_bottom + region_top) // 2
+        center_x = (region_left + region_right) / 2
+        center_y = (region_bottom + region_top) / 2
 
         current_items = []
         nw_items = set()
@@ -149,8 +163,8 @@ class Space:
             in_ne = top >= center_y and right >= center_x
             in_se = bottom <= center_y and right >= center_x
 
-            # If it overlaps all 4 quadrants, insert it at the current depth. Otherwise,
-            # append it to a list to be inserted under every quadrant that it overlaps.
+            # If it overlaps all 4 quadrants, insert it at the current depth.
+            # Otherwise, add it to every quadrant that it overlaps.
             if in_nw and in_ne and in_se and in_sw:
                 current_items.append(body)
             else:
@@ -163,15 +177,15 @@ class Space:
                 if in_sw:
                     sw_items.add(body)
 
-        # Create the sub-quadrants, recursively.
+        # Process the sub-quadrants, recursively.
         if nw_items:
-            self.quad_tree(nw_items, (region_left, center_y, center_x, region_top), depth)
+            self._quad_tree(nw_items, (region_left, center_y, center_x, region_top), depth)
         if ne_items:
-            self.quad_tree(ne_items, (center_x, center_y, region_right, region_top), depth)
+            self._quad_tree(ne_items, (center_x, center_y, region_right, region_top), depth)
         if se_items:
-            self.quad_tree(se_items, (center_x, region_bottom, region_right, center_y), depth)
+            self._quad_tree(se_items, (center_x, region_bottom, region_right, center_y), depth)
         if sw_items:
-            self.quad_tree(sw_items, (region_left, region_bottom, center_x, center_y), depth)
+            self._quad_tree(sw_items, (region_left, region_bottom, center_x, center_y), depth)
 
         # Collision check of all items in the current region:
         for i, bodya in enumerate(current_items):
@@ -180,13 +194,13 @@ class Space:
 
         # TODO: resolve collisions here, or return list of hits.
 
-    def step(self, dt):
-        # TODO: account for dt when calculating velocity
+    def step(self, *_):
+
         gravity = self.gravity
 
         for item in self.bodies:
             item.position += item.velocity
             item.velocity -= gravity * item.mass
 
-        self.quad_tree(self.bodies)
+        self._quad_tree(self.bodies)
 
