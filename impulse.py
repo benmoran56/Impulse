@@ -78,10 +78,15 @@ class Circle:
         r = self.radius
         return x - r, y - r, x + r, y + r
 
+    @property
+    def xyr(self):
+        return self.position, self.radius
+
 
 class Space:
-    def __init__(self, gravity=0):
+    def __init__(self, gravity=0, drag=0):
         self.gravity = Vec2(x=0, y=gravity)
+        self.drag = Vec2(x=drag, y=drag)
 
         self.bodies = set()
         self.static_bodies = set()
@@ -112,14 +117,26 @@ class Space:
         """Return True if two Circles overlap."""
         return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
 
-    # @_lru_cache()
-    # def _box_to_circle(self, aleft, abottom, aright, atop, circle_x, circle_y, circle_r):
-    # TODO: this
+    @_lru_cache()
+    def _circle_circle_collision_response(self, velocity1, m1, velocity2, m2):
+        vx1, vy1 = velocity1
+        vx2, vy2 = velocity2
+        m1 = m1.x
+        m2 = m2.x
+        velx1 = (vx1 * (m1 - m2) + (2 * m2 * vx2)) / (m1 + m2)
+        vely1 = (vy1 * (m1 - m2) + (2 * m2 * vy2)) / (m1 + m2)
+        velx2 = (vx2 * (m2 - m1) + (2 * m1 * vx1)) / (m1 + m2)
+        vely2 = (vy2 * (m2 - m1) + (2 * m1 * vy1)) / (m1 + m2)
+        return Vec2(velx1, vely1),  Vec2(velx2, vely2)
 
     @_lru_cache()
-    def degrees_to_vec(self, degrees):
-        r = _math.radians(degrees)
-        return Vec2(_math.cos(r), _math.sin(r))
+    def _degrees_to_vec(self, degrees):
+        radians = _math.radians(degrees + 90)
+        return Vec2(round(-_math.cos(radians), 9), round(_math.sin(radians), 9))
+
+    @_lru_cache()
+    def _radians_to_vec(self, radians):
+        return Vec2(round(-_math.cos(radians), 9), round(_math.sin(radians), 9))
 
     @_lru_cache()
     def _calc_angle(self, player_x, player_y, enemy_x, enemy_y):
@@ -129,31 +146,42 @@ class Space:
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
 
-    def _quad_tree(self, bodies, region=None, depth=4):
-        depth -= 1
-        if depth == 0 or not bodies:
-            return
+    def _get_hits(self, bodies):
+        hits = set()
+        for i, bodya in enumerate(bodies):
+            for bodyb in bodies[i+1:]:
+                if self._aabb_to_aabb(*bodya.aabb, *bodyb.aabb):
+                    hits.add((bodya, bodyb))
+        return hits
 
-        if not region:
+    def _broad_phase(self, bodies, region=None, depth=4):
+        depth -= 1
+        if depth == 0:
+            return self._get_hits(bodies)
+
+        if region:
+            region_l, region_b, region_r, region_t = region
+        elif not bodies:
+            return set()
+        else:
             l_body = min(bodies, key=lambda b: b.position.x)
             b_body = min(bodies, key=lambda b: b.position.y)
             r_body = max(bodies, key=lambda b: b.position.x)
             t_body = max(bodies, key=lambda b: b.position.y)
-            region_left = l_body.position.x
-            region_bottom = b_body.position.y
-            region_right = r_body.position.x + r_body.width
-            region_top = t_body.position.y + t_body.height
-        else:
-            region_left, region_bottom, region_right, region_top = region
+            region_l = l_body.position.x
+            region_b = b_body.position.y
+            region_r = r_body.position.x + r_body.width
+            region_t = t_body.position.y + t_body.height
 
-        center_x = (region_left + region_right) / 2
-        center_y = (region_bottom + region_top) / 2
+        center_x = (region_l + region_r) / 2
+        center_y = (region_b + region_t) / 2
 
-        current_items = []
-        nw_items = set()
-        ne_items = set()
-        se_items = set()
-        sw_items = set()
+        current_items = list()
+        nw_items = list()
+        ne_items = list()
+        se_items = list()
+        sw_items = list()
+        hits = set()
 
         for body in bodies:
             left, bottom, right, top = body.aabb
@@ -169,38 +197,48 @@ class Space:
                 current_items.append(body)
             else:
                 if in_nw:
-                    nw_items.add(body)
+                    nw_items.append(body)
                 if in_ne:
-                    ne_items.add(body)
+                    ne_items.append(body)
                 if in_se:
-                    se_items.add(body)
+                    se_items.append(body)
                 if in_sw:
-                    sw_items.add(body)
+                    sw_items.append(body)
 
         # Process the sub-quadrants, recursively.
         if nw_items:
-            self._quad_tree(nw_items, (region_left, center_y, center_x, region_top), depth)
+            hits |= self._broad_phase(nw_items, (region_l, center_y, center_x, region_t), depth)
         if ne_items:
-            self._quad_tree(ne_items, (center_x, center_y, region_right, region_top), depth)
+            hits |= self._broad_phase(ne_items, (center_x, center_y, region_r, region_t), depth)
         if se_items:
-            self._quad_tree(se_items, (center_x, region_bottom, region_right, center_y), depth)
+            hits |= self._broad_phase(se_items, (center_x, region_b, region_r, center_y), depth)
         if sw_items:
-            self._quad_tree(sw_items, (region_left, region_bottom, center_x, center_y), depth)
+            hits |= self._broad_phase(sw_items, (region_l, region_b, center_x, center_y), depth)
 
-        # Collision check of all items in the current region:
-        for i, bodya in enumerate(current_items):
-            for bodyb in current_items[i+1:]:
-                print(self._aabb_to_aabb(*bodya.aabb, *bodyb.aabb))
-
-        # TODO: resolve collisions here, or return list of hits.
+        return self._get_hits(current_items)
 
     def step(self, *_):
 
+        # First, update all positions
+
         gravity = self.gravity
+        drag = self.drag
 
         for item in self.bodies:
             item.position += item.velocity
             item.velocity -= gravity * item.mass
+            item.velocity *= drag
 
-        self._quad_tree(self.bodies)
+        # Second, check for collisions
 
+        hits = self._broad_phase(self.bodies)
+
+        for bodya, bodyb in hits:
+            # res = self._radians_to_vec(self._calc_angle(*bodya.position, *bodyb.position))
+            # bodya.velocity -= res
+            # bodyb.velocity += res
+
+            v1, v2 = self._circle_circle_collision_response(bodya.velocity, bodya.mass,
+                                                            bodyb.velocity, bodyb.mass)
+            bodya.velocity -= v2
+            bodyb.velocity -= v1
