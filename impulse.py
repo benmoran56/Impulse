@@ -176,11 +176,11 @@ class Space:
         center_x = (region_l + region_r) / 2
         center_y = (region_b + region_t) / 2
 
-        current_items = list()
-        nw_items = list()
-        ne_items = list()
-        se_items = list()
-        sw_items = list()
+        current_bodies = list()
+        nw_bodies = list()
+        ne_bodies = list()
+        se_bodies = list()
+        sw_bodies = list()
         hits = set()
 
         for body in bodies:
@@ -194,28 +194,30 @@ class Space:
             # If it overlaps all 4 quadrants, insert it at the current depth.
             # Otherwise, add it to every quadrant that it overlaps.
             if in_nw and in_ne and in_se and in_sw:
-                current_items.append(body)
+                current_bodies.append(body)
             else:
                 if in_nw:
-                    nw_items.append(body)
+                    nw_bodies.append(body)
                 if in_ne:
-                    ne_items.append(body)
+                    ne_bodies.append(body)
                 if in_se:
-                    se_items.append(body)
+                    se_bodies.append(body)
                 if in_sw:
-                    sw_items.append(body)
+                    sw_bodies.append(body)
 
         # Process the sub-quadrants, recursively.
-        if nw_items:
-            hits |= self._broad_phase(nw_items, (region_l, center_y, center_x, region_t), depth)
-        if ne_items:
-            hits |= self._broad_phase(ne_items, (center_x, center_y, region_r, region_t), depth)
-        if se_items:
-            hits |= self._broad_phase(se_items, (center_x, region_b, region_r, center_y), depth)
-        if sw_items:
-            hits |= self._broad_phase(sw_items, (region_l, region_b, center_x, center_y), depth)
+        if nw_bodies:
+            hits |= self._broad_phase(nw_bodies, (region_l, center_y, center_x, region_t), depth)
+        if ne_bodies:
+            hits |= self._broad_phase(ne_bodies, (center_x, center_y, region_r, region_t), depth)
+        if se_bodies:
+            hits |= self._broad_phase(se_bodies, (center_x, region_b, region_r, center_y), depth)
+        if sw_bodies:
+            hits |= self._broad_phase(sw_bodies, (region_l, region_b, center_x, center_y), depth)
 
-        return self._get_hits(current_items)
+        hits |= self._get_hits(current_bodies)
+
+        return hits
 
     def step(self, *_):
 
@@ -234,11 +236,11 @@ class Space:
         hits = self._broad_phase(self.bodies)
 
         for bodya, bodyb in hits:
-            # res = self._radians_to_vec(self._calc_angle(*bodya.position, *bodyb.position))
-            # bodya.velocity -= res
-            # bodyb.velocity += res
+            res = self._radians_to_vec(self._calc_angle(*bodya.position, *bodyb.position))
+            bodya.velocity -= res
+            bodyb.velocity += res
 
-            v1, v2 = self._circle_circle_collision_response(bodya.velocity, bodya.mass,
-                                                            bodyb.velocity, bodyb.mass)
-            bodya.velocity -= v2
-            bodyb.velocity -= v1
+            # v1, v2 = self._circle_circle_collision_response(bodya.velocity, bodya.mass,
+            #                                                 bodyb.velocity, bodyb.mass)
+            # bodya.velocity -= v2
+            # bodyb.velocity -= v1
