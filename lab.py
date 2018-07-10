@@ -157,7 +157,7 @@ window = pyglet.window.Window(width=RESOLUTION[0],
                               resizable=True)
 batch = pyglet.graphics.Batch()
 
-space = impulse.Space(gravity=0.1, drag=0.97)
+space = impulse.Space(drag=0.94)
 
 # Initialize Esper world, and create a "player" Entity with a few Components:
 world = esper.World()
@@ -172,7 +172,7 @@ for i in range(100):
     x = random.randint(0, RESOLUTION[0])
     y = random.randint(0, RESOLUTION[1])
     world.create_entity(Circle(x=x, y=x, radius=25, batch=batch, color=(55, 55, 100)),
-                        space.create_circle(x, y, radius=25, mass=0.1))
+                        space.create_circle(x, y, radius=25, mass=3))
 
 # Create some Processor instances, and asign them to the World to be processed:
 world.add_processor(CommandProcessor(minx=0, miny=0, maxx=RESOLUTION[0], maxy=RESOLUTION[1]))

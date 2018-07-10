@@ -89,21 +89,12 @@ class Space:
         return circle
 
     @_lru_cache()
-    def _aabb_to_aabb(self, aleft, abottom, aright, atop, bleft, bbottom, bright, btop):
-        """Return True if two AABBs overlap."""
-        return bleft < aright and bright > aleft and bbottom < atop and btop > abottom
-
-    @_lru_cache()
     def _circle_to_circle(self, x1, y1, r1, x2, y2, r2):
         """Return True if two Circles overlap."""
         return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
 
     @_lru_cache()
-    def _circle_circle_collision_response(self, velocity1, m1, velocity2, m2):
-        vx1, vy1 = velocity1
-        vx2, vy2 = velocity2
-        m1 = m1.x
-        m2 = m2.x
+    def _circle_circle_collision_response(self, vx1, vy1, m1, vx2, vy2, m2):
         velx1 = (vx1 * (m1 - m2) + (2 * m2 * vx2)) / (m1 + m2)
         vely1 = (vy1 * (m1 - m2) + (2 * m2 * vy2)) / (m1 + m2)
         velx2 = (vx2 * (m2 - m1) + (2 * m1 * vx1)) / (m1 + m2)
@@ -127,18 +118,17 @@ class Space:
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
 
-    def _get_hits(self, bodies):
-        hits = set()
-        for i, bodya in enumerate(bodies):
-            for bodyb in bodies[i+1:]:
-                if self._aabb_to_aabb(*bodya.aabb, *bodyb.aabb):
-                    hits.add((bodya, bodyb))
-        return hits
-
     def _broad_phase(self, bodies, region=None, depth=4):
         depth -= 1
         if depth == 0:
-            return self._get_hits(bodies)
+            hits = set()
+            for i, bodya in enumerate(bodies):
+                for bodyb in bodies[i + 1:]:
+                    aleft, abottom, aright, atop = bodya.aabb
+                    bleft, bbottom, bright, btop = bodyb.aabb
+                    if bleft < aright and bright > aleft and bbottom < atop and btop > abottom:
+                        hits.add((bodya, bodyb))
+            return hits
 
         if region:
             region_l, region_b, region_r, region_t = region
@@ -196,8 +186,12 @@ class Space:
         if sw_bodies:
             hits |= self._broad_phase(sw_bodies, (region_l, region_b, center_x, center_y), depth)
 
-        hits |= self._get_hits(current_bodies)
-
+        for i, bodya in enumerate(current_bodies):
+            for bodyb in current_bodies[i + 1:]:
+                aleft, abottom, aright, atop = bodya.aabb
+                bleft, bbottom, bright, btop = bodyb.aabb
+                if bleft < aright and bright > aleft and bbottom < atop and btop > abottom:
+                    hits.add((bodya, bodyb))
         return hits
 
     def step(self, *_):
@@ -208,8 +202,8 @@ class Space:
         drag = self.drag
 
         for item in self.bodies:
-            item.x += item.velx #* drag
-            item.y += item.vely #* drag
+            item.x += item.velx
+            item.y += item.vely
             item.velx *= drag
             item.vely *= drag
             item.vely -= gravity * item.mass
@@ -219,13 +213,17 @@ class Space:
         hits = self._broad_phase(self.bodies)
 
         for bodya, bodyb in hits:
-            resx, resy = self._radians_to_vec(self._calc_angle(bodya.x, bodya.y, bodyb.x, bodyb.y))
-            bodya.velx -= resx
-            bodya.vely -= resy
-            bodyb.velx += resx
-            bodyb.vely += resy
+            if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
+                resx, resy = self._radians_to_vec(self._calc_angle(bodya.x, bodya.y, bodyb.x, bodyb.y))
+                bodya.velx -= resx
+                bodya.vely -= resy
+                bodyb.velx += resx
+                bodyb.vely += resy
 
-            # v1, v2 = self._circle_circle_collision_response(bodya.velocity, bodya.mass,
-            #                                                 bodyb.velocity, bodyb.mass)
-            # bodya.velocity -= v2
-            # bodyb.velocity -= v1
+                # rx1, ry1, rx2, ry2 = self._circle_circle_collision_response(bodya.velx, bodya.vely,
+                #                                                             bodya.mass, bodyb.velx,
+                #                                                             bodyb.vely, bodyb.mass)
+                # bodya.velx = rx1
+                # bodya.vely = ry1
+                # bodyb.velx = rx2
+                # bodyb.vely = ry2
