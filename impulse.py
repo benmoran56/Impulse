@@ -17,76 +17,57 @@ def _autoslots(cls):
 
 
 @_autoslots
-class Vec2:
-    def __init__(self, x=0.0, y=0.0):
-        self.x = x
-        self.y = y
-
-    def __add__(self, other):
-        return Vec2(self.x + other.x, self.y + other.y)
-
-    def __sub__(self, other):
-        return Vec2(self.x - other.x, self.y - other.y)
-
-    def __mul__(self, other):
-        return Vec2(self.x * other.x, self.y * other.y)
-
-    def __truediv__(self, other):
-        return Vec2(self.x / other.x, self.y / other.y)
-
-    def __iter__(self):
-        yield self.x
-        yield self.y
-
-    def dot(self, other):
-        return self.x * other.x + self.y * other.y
-
-    def __repr__(self):
-        return f"Vec2({self.x},{self.y})"
-
-
-@_autoslots
 class Box:
     def __init__(self, x, y, width, height, mass=1):
-        self.position = Vec2(x, y)
-        self.velocity = Vec2(0, 0)
+        self.x = x
+        self.y = y
+        self.velx = 0
+        self.vely = 0
         self.width = width
         self.height = height
-        self.mass = self.mass = Vec2(mass, mass)
+        self.mass = mass
 
     @property
     def aabb(self):
-        x, y = self.position
-        return x, y, x + self.width, y + self.height
+        return self.x, self.y, self.x + self.width, self.y + self.height
 
     @property
     def center_position(self):
-        return Vec2(self.position.x - self.width / 2, self.position.y - self.height / 2)
+        return self.x - self.width / 2, self.y - self.height / 2
 
 
 @_autoslots
 class Circle:
     def __init__(self, x, y, radius, mass=1):
-        self.position = Vec2(x, y)
-        self.velocity = Vec2(0, 0)
+        self.x = x
+        self.y = y
+        self.velx = 0
+        self.vely = 0
         self.radius = radius
-        self.mass = Vec2(mass, mass)
+        self.mass = mass
 
     @property
     def aabb(self):
-        x, y = self.position
         r = self.radius
-        return x - r, y - r, x + r, y + r
+        return self.x - r, self.y - r, self.x + r, self.y + r
+
+    @property
+    def width(self):
+        return self.radius * 2
+
+    @property
+    def height(self):
+        return self.radius * 2
 
     @property
     def xyr(self):
-        return self.position, self.radius
+        return self.x, self.y, self.radius
 
 
 class Space:
     def __init__(self, gravity=0, drag=0):
-        self.gravity = Vec2(x=0, y=gravity)
-        self.drag = Vec2(x=drag, y=drag)
+        self.gravity = gravity
+        self.drag = drag
 
         self.bodies = set()
         self.static_bodies = set()
@@ -127,16 +108,16 @@ class Space:
         vely1 = (vy1 * (m1 - m2) + (2 * m2 * vy2)) / (m1 + m2)
         velx2 = (vx2 * (m2 - m1) + (2 * m1 * vx1)) / (m1 + m2)
         vely2 = (vy2 * (m2 - m1) + (2 * m1 * vy1)) / (m1 + m2)
-        return Vec2(velx1, vely1),  Vec2(velx2, vely2)
+        return velx1, vely1,  velx2, vely2
 
     @_lru_cache()
     def _degrees_to_vec(self, degrees):
         radians = _math.radians(degrees + 90)
-        return Vec2(round(-_math.cos(radians), 9), round(_math.sin(radians), 9))
+        return round(-_math.cos(radians), 9), round(_math.sin(radians), 9)
 
     @_lru_cache()
     def _radians_to_vec(self, radians):
-        return Vec2(round(-_math.cos(radians), 9), round(_math.sin(radians), 9))
+        return round(-_math.cos(radians), 9), round(_math.sin(radians), 9)
 
     @_lru_cache()
     def _calc_angle(self, player_x, player_y, enemy_x, enemy_y):
@@ -164,14 +145,14 @@ class Space:
         elif not bodies:
             return set()
         else:
-            l_body = min(bodies, key=lambda b: b.position.x)
-            b_body = min(bodies, key=lambda b: b.position.y)
-            r_body = max(bodies, key=lambda b: b.position.x)
-            t_body = max(bodies, key=lambda b: b.position.y)
-            region_l = l_body.position.x
-            region_b = b_body.position.y
-            region_r = r_body.position.x + r_body.width
-            region_t = t_body.position.y + t_body.height
+            l_body = min(bodies, key=lambda b: b.x)
+            b_body = min(bodies, key=lambda b: b.y)
+            r_body = max(bodies, key=lambda b: b.x)
+            t_body = max(bodies, key=lambda b: b.y)
+            region_l = l_body.x
+            region_b = b_body.y
+            region_r = r_body.x + r_body.width
+            region_t = t_body.y + t_body.height
 
         center_x = (region_l + region_r) / 2
         center_y = (region_b + region_t) / 2
@@ -227,18 +208,22 @@ class Space:
         drag = self.drag
 
         for item in self.bodies:
-            item.position += item.velocity
-            item.velocity -= gravity * item.mass
-            item.velocity *= drag
+            item.x += item.velx #* drag
+            item.y += item.vely #* drag
+            item.velx *= drag
+            item.vely *= drag
+            item.vely -= gravity * item.mass
 
         # Second, check for collisions
 
         hits = self._broad_phase(self.bodies)
 
         for bodya, bodyb in hits:
-            res = self._radians_to_vec(self._calc_angle(*bodya.position, *bodyb.position))
-            bodya.velocity -= res
-            bodyb.velocity += res
+            resx, resy = self._radians_to_vec(self._calc_angle(bodya.x, bodya.y, bodyb.x, bodyb.y))
+            bodya.velx -= resx
+            bodya.vely -= resy
+            bodyb.velx += resx
+            bodyb.vely += resy
 
             # v1, v2 = self._circle_circle_collision_response(bodya.velocity, bodya.mass,
             #                                                 bodyb.velocity, bodyb.mass)
