@@ -13,6 +13,6 @@ What can it do?
 ===============
 Impulse only does the very basics. You can create a `Space`, and populate it
 with simple rigid-body shapes, such as Boxes and Circles. These bodies can
-have mass and density, and the `Space` can have gravity. Options are limited,
-but enough control is available to adjust how things feel.
+have mass, and the `Space` can have gravity. Options are limited, but enough
+control is available to provide some adjustments to how things feel.
 

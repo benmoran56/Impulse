@@ -157,7 +157,7 @@ window = pyglet.window.Window(width=RESOLUTION[0],
                               resizable=True)
 batch = pyglet.graphics.Batch()
 
-space = impulse.Space(drag=0.94)
+space = impulse.Space(gravity=0.1, drag=0.94)
 
 # Initialize Esper world, and create a "player" Entity with a few Components:
 world = esper.World()

@@ -143,6 +143,7 @@ def _broad_phase(bodies, region=None, depth=4):
 class Space:
     def __init__(self, gravity=0, drag=0):
         self.gravity = gravity
+        self.terminal = -gravity * 8
         self.drag = drag
 
         self.bodies = set()
@@ -199,6 +200,7 @@ class Space:
         # First, update all positions
 
         gravity = self.gravity
+        terminal = self.terminal
         drag = self.drag
 
         for item in self.bodies:
@@ -206,7 +208,7 @@ class Space:
             item.y += item.vely
             item.velx *= drag
             item.vely *= drag
-            item.vely -= gravity * item.mass
+            item.vely = max(item.vely - gravity * item.mass, terminal)
 
         # Second, check for collisions
 
