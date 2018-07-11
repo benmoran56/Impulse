@@ -64,6 +64,82 @@ class Circle:
         return self.x, self.y, self.radius
 
 
+def _broad_phase(bodies, region=None, depth=4):
+    depth -= 1
+    if depth == 0:
+        hits = set()
+        for i, bodya in enumerate(bodies):
+            for bodyb in bodies[i + 1:]:
+                if bodyb.x < bodya.x + bodya.width and bodyb.x + bodyb.width > bodya.x and\
+                   bodyb.y < bodya.y + bodya.height and bodyb.y + bodyb.height > bodya.y:
+                    hits.add((bodya, bodyb))
+        return hits
+
+    if region:
+        region_l, region_b, region_r, region_t = region
+    elif not bodies:
+        return set()
+    else:
+        l_body = min(bodies, key=lambda b: b.x)
+        b_body = min(bodies, key=lambda b: b.y)
+        r_body = max(bodies, key=lambda b: b.x)
+        t_body = max(bodies, key=lambda b: b.y)
+        region_l = l_body.x
+        region_b = b_body.y
+        region_r = r_body.x + r_body.width
+        region_t = t_body.y + t_body.height
+
+    center_x = (region_l + region_r) / 2
+    center_y = (region_b + region_t) / 2
+
+    current_bodies = list()
+    nw_bodies = list()
+    ne_bodies = list()
+    se_bodies = list()
+    sw_bodies = list()
+    hits = set()
+
+    for body in bodies:
+        left, bottom, right, top = body.aabb
+
+        in_nw = top >= center_y and left <= center_x
+        in_sw = bottom <= center_y and left <= center_x
+        in_ne = top >= center_y and right >= center_x
+        in_se = bottom <= center_y and right >= center_x
+
+        # If it overlaps all 4 quadrants, insert it at the current depth.
+        # Otherwise, add it to every quadrant that it overlaps.
+        if in_nw and in_ne and in_se and in_sw:
+            current_bodies.append(body)
+        else:
+            if in_nw:
+                nw_bodies.append(body)
+            if in_ne:
+                ne_bodies.append(body)
+            if in_se:
+                se_bodies.append(body)
+            if in_sw:
+                sw_bodies.append(body)
+
+    # Process the sub-quadrants, recursively.
+    if nw_bodies:
+        hits |= _broad_phase(nw_bodies, (region_l, center_y, center_x, region_t), depth)
+    if ne_bodies:
+        hits |= _broad_phase(ne_bodies, (center_x, center_y, region_r, region_t), depth)
+    if se_bodies:
+        hits |= _broad_phase(se_bodies, (center_x, region_b, region_r, center_y), depth)
+    if sw_bodies:
+        hits |= _broad_phase(sw_bodies, (region_l, region_b, center_x, center_y), depth)
+
+    for i, bodya in enumerate(current_bodies):
+        for bodyb in current_bodies[i + 1:]:
+            if bodyb.x < bodya.x + bodya.width and bodyb.x + bodyb.width > bodya.x and\
+               bodyb.y < bodya.y + bodya.height and bodyb.y + bodyb.height > bodya.y:
+                hits.add((bodya, bodyb))
+
+    return hits
+
+
 class Space:
     def __init__(self, gravity=0, drag=0):
         self.gravity = gravity
@@ -118,82 +194,6 @@ class Space:
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
 
-    def _broad_phase(self, bodies, region=None, depth=4):
-        depth -= 1
-        if depth == 0:
-            hits = set()
-            for i, bodya in enumerate(bodies):
-                for bodyb in bodies[i + 1:]:
-                    aleft, abottom, aright, atop = bodya.aabb
-                    bleft, bbottom, bright, btop = bodyb.aabb
-                    if bleft < aright and bright > aleft and bbottom < atop and btop > abottom:
-                        hits.add((bodya, bodyb))
-            return hits
-
-        if region:
-            region_l, region_b, region_r, region_t = region
-        elif not bodies:
-            return set()
-        else:
-            l_body = min(bodies, key=lambda b: b.x)
-            b_body = min(bodies, key=lambda b: b.y)
-            r_body = max(bodies, key=lambda b: b.x)
-            t_body = max(bodies, key=lambda b: b.y)
-            region_l = l_body.x
-            region_b = b_body.y
-            region_r = r_body.x + r_body.width
-            region_t = t_body.y + t_body.height
-
-        center_x = (region_l + region_r) / 2
-        center_y = (region_b + region_t) / 2
-
-        current_bodies = list()
-        nw_bodies = list()
-        ne_bodies = list()
-        se_bodies = list()
-        sw_bodies = list()
-        hits = set()
-
-        for body in bodies:
-            left, bottom, right, top = body.aabb
-
-            in_nw = top >= center_y and left <= center_x
-            in_sw = bottom <= center_y and left <= center_x
-            in_ne = top >= center_y and right >= center_x
-            in_se = bottom <= center_y and right >= center_x
-
-            # If it overlaps all 4 quadrants, insert it at the current depth.
-            # Otherwise, add it to every quadrant that it overlaps.
-            if in_nw and in_ne and in_se and in_sw:
-                current_bodies.append(body)
-            else:
-                if in_nw:
-                    nw_bodies.append(body)
-                if in_ne:
-                    ne_bodies.append(body)
-                if in_se:
-                    se_bodies.append(body)
-                if in_sw:
-                    sw_bodies.append(body)
-
-        # Process the sub-quadrants, recursively.
-        if nw_bodies:
-            hits |= self._broad_phase(nw_bodies, (region_l, center_y, center_x, region_t), depth)
-        if ne_bodies:
-            hits |= self._broad_phase(ne_bodies, (center_x, center_y, region_r, region_t), depth)
-        if se_bodies:
-            hits |= self._broad_phase(se_bodies, (center_x, region_b, region_r, center_y), depth)
-        if sw_bodies:
-            hits |= self._broad_phase(sw_bodies, (region_l, region_b, center_x, center_y), depth)
-
-        for i, bodya in enumerate(current_bodies):
-            for bodyb in current_bodies[i + 1:]:
-                aleft, abottom, aright, atop = bodya.aabb
-                bleft, bbottom, bright, btop = bodyb.aabb
-                if bleft < aright and bright > aleft and bbottom < atop and btop > abottom:
-                    hits.add((bodya, bodyb))
-        return hits
-
     def step(self, *_):
 
         # First, update all positions
@@ -210,7 +210,7 @@ class Space:
 
         # Second, check for collisions
 
-        hits = self._broad_phase(self.bodies)
+        hits = _broad_phase(self.bodies)
 
         for bodya, bodyb in hits:
             if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
