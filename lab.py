@@ -121,12 +121,12 @@ class CommandProcessor(esper.Processor):
 
     @staticmethod
     def _calc_vel(left, right, up, down, length=1):
-        x = -left + right
-        y = -down + up
+        vec_x = -left + right
+        vec_y = -down + up
 
-        d = math.atan2(x, y) / math.pi * 180
+        d = math.atan2(vec_x, vec_y) / math.pi * 180
         vel_x = round(math.sin(math.radians(d)), 3) * length
-        d = math.atan2(y, x) / math.pi * 180
+        d = math.atan2(vec_y, vec_x) / math.pi * 180
         vel_y = round(math.sin(math.radians(d)), 3) * length
 
         return vel_x, vel_y
@@ -156,7 +156,6 @@ window = pyglet.window.Window(width=RESOLUTION[0],
                               caption="Esper pyglet example",
                               resizable=True)
 batch = pyglet.graphics.Batch()
-
 space = impulse.Space(gravity=0.1, drag=0.94)
 
 # Initialize Esper world, and create a "player" Entity with a few Components:

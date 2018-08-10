@@ -84,8 +84,8 @@ def _broad_phase(bodies, region=None, depth=4):
         b_body = min(bodies, key=lambda b: b.y)
         r_body = max(bodies, key=lambda b: b.x)
         t_body = max(bodies, key=lambda b: b.y)
-        region_l = l_body.x
-        region_b = b_body.y
+        region_l = l_body.x - l_body.width
+        region_b = b_body.y - b_body.height
         region_r = r_body.x + r_body.width
         region_t = t_body.y + t_body.height
 
@@ -191,6 +191,10 @@ class Space:
     def _calc_angle(self, player_x, player_y, enemy_x, enemy_y):
         return _math.atan2(enemy_y - player_y, player_x - enemy_x)
 
+    def _circle_response(self, player_x, player_y, enemy_x, enemy_y):
+        radians = _math.atan2(enemy_y - player_y, player_x - enemy_x)
+        return -_math.cos(radians), _math.sin(radians)
+
     @_lru_cache()
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
@@ -216,7 +220,7 @@ class Space:
 
         for bodya, bodyb in hits:
             if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
-                resx, resy = self._radians_to_vec(self._calc_angle(bodya.x, bodya.y, bodyb.x, bodyb.y))
+                resx, resy = self._circle_response(bodya.x, bodya.y, bodyb.x, bodyb.y)
                 bodya.velx -= resx
                 bodya.vely -= resy
                 bodyb.velx += resx
