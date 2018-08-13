@@ -123,7 +123,6 @@ class CommandProcessor(esper.Processor):
     def _calc_vel(left, right, up, down, length=1):
         vec_x = -left + right
         vec_y = -down + up
-
         d = math.atan2(vec_x, vec_y) / math.pi * 180
         vel_x = round(math.sin(math.radians(d)), 3) * length
         d = math.atan2(vec_y, vec_x) / math.pi * 180
@@ -153,17 +152,16 @@ class PhysicsProcessor(esper.Processor):
 ###############################################
 window = pyglet.window.Window(width=RESOLUTION[0],
                               height=RESOLUTION[1],
-                              caption="Esper pyglet example",
+                              caption="Impulse example",
                               resizable=True)
 batch = pyglet.graphics.Batch()
-space = impulse.Space(gravity=0.1, drag=0.94)
+space = impulse.Space(gravity=0.005, drag=0.94)
 
 # Initialize Esper world, and create a "player" Entity with a few Components:
 world = esper.World()
 player = world.create_entity()
-player_box = space.create_circle(x=100, y=100, radius=25)
 world.add_component(player, Circle(x=100, y=100, radius=25, batch=batch))
-world.add_component(player, player_box)
+world.add_component(player, space.create_circle(x=100, y=100, radius=25))
 world.add_component(player, Command())
 world.add_component(player, Player())
 
@@ -171,7 +169,7 @@ for i in range(100):
     x = random.randint(0, RESOLUTION[0])
     y = random.randint(0, RESOLUTION[1])
     world.create_entity(Circle(x=x, y=x, radius=25, batch=batch, color=(55, 55, 100)),
-                        space.create_circle(x, y, radius=25, mass=3))
+                        space.create_circle(x, y, radius=25, mass=1))
 
 # Create some Processor instances, and asign them to the World to be processed:
 world.add_processor(CommandProcessor(minx=0, miny=0, maxx=RESOLUTION[0], maxy=RESOLUTION[1]))

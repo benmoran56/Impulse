@@ -1,6 +1,7 @@
 import dis as _dis
 import math as _math
 
+from itertools import combinations as _combinations
 from functools import lru_cache as _lru_cache
 
 
@@ -68,11 +69,10 @@ def _broad_phase(bodies, region=None, depth=4):
     depth -= 1
     if depth == 0:
         hits = set()
-        for i, bodya in enumerate(bodies):
-            for bodyb in bodies[i + 1:]:
-                if bodyb.x < bodya.x + bodya.width and bodyb.x + bodyb.width > bodya.x and\
-                   bodyb.y < bodya.y + bodya.height and bodyb.y + bodyb.height > bodya.y:
-                    hits.add((bodya, bodyb))
+        for bodya, bodyb in _combinations(bodies, 2):
+            if bodyb.x < bodya.x + bodya.width and bodyb.x + bodyb.width > bodya.x and\
+               bodyb.y < bodya.y + bodya.height and bodyb.y + bodyb.height > bodya.y:
+                hits.add((bodya, bodyb))
         return hits
 
     if region:
@@ -131,11 +131,12 @@ def _broad_phase(bodies, region=None, depth=4):
     if sw_bodies:
         hits |= _broad_phase(sw_bodies, (region_l, region_b, center_x, center_y), depth)
 
-    for i, bodya in enumerate(current_bodies):
-        for bodyb in current_bodies[i + 1:]:
-            if bodyb.x < bodya.x + bodya.width and bodyb.x + bodyb.width > bodya.x and\
-               bodyb.y < bodya.y + bodya.height and bodyb.y + bodyb.height > bodya.y:
-                hits.add((bodya, bodyb))
+    for bodya, bodyb in _combinations(current_bodies, 2):
+        if (bodyb.x < bodya.x + bodya.width and
+           bodyb.x + bodyb.width > bodya.x and
+           bodyb.y < bodya.y + bodya.height and
+           bodyb.y + bodyb.height > bodya.y):
+            hits.add((bodya, bodyb))
 
     return hits
 
@@ -171,14 +172,6 @@ class Space:
         return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
 
     @_lru_cache()
-    def _circle_circle_collision_response(self, vx1, vy1, m1, vx2, vy2, m2):
-        velx1 = (vx1 * (m1 - m2) + (2 * m2 * vx2)) / (m1 + m2)
-        vely1 = (vy1 * (m1 - m2) + (2 * m2 * vy2)) / (m1 + m2)
-        velx2 = (vx2 * (m2 - m1) + (2 * m1 * vx1)) / (m1 + m2)
-        vely2 = (vy2 * (m2 - m1) + (2 * m1 * vy1)) / (m1 + m2)
-        return velx1, vely1,  velx2, vely2
-
-    @_lru_cache()
     def _degrees_to_vec(self, degrees):
         radians = _math.radians(degrees + 90)
         return round(-_math.cos(radians), 9), round(_math.sin(radians), 9)
@@ -191,13 +184,20 @@ class Space:
     def _calc_angle(self, player_x, player_y, enemy_x, enemy_y):
         return _math.atan2(enemy_y - player_y, player_x - enemy_x)
 
-    def _circle_response(self, player_x, player_y, enemy_x, enemy_y):
-        radians = _math.atan2(enemy_y - player_y, player_x - enemy_x)
-        return -_math.cos(radians), _math.sin(radians)
-
     @_lru_cache()
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
+
+    def _circle_circle_response(self, bodya, bodyb):
+
+        distance = ((bodya.x - bodyb.x) ** 2 + (bodya.y - bodyb.y) ** 2) ** 0.5
+        overlap = bodya.radius + bodyb.radius - distance
+        radians = _math.atan2(bodyb.y - bodya.y, bodya.x - bodyb.x)
+
+        velx = -_math.cos(radians) * overlap
+        vely = _math.sin(radians) * overlap
+
+        return velx / bodya.mass, vely / bodya.mass, velx / bodyb.mass, vely / bodyb.mass
 
     def step(self, *_):
 
@@ -216,20 +216,12 @@ class Space:
 
         # Second, check for collisions
 
-        hits = _broad_phase(self.bodies)
+        # hits = _broad_phase(self.bodies, depth=1)
 
-        for bodya, bodyb in hits:
+        for bodya, bodyb in _combinations(self.bodies, 2):
             if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
-                resx, resy = self._circle_response(bodya.x, bodya.y, bodyb.x, bodyb.y)
-                bodya.velx -= resx
-                bodya.vely -= resy
-                bodyb.velx += resx
-                bodyb.vely += resy
-
-                # rx1, ry1, rx2, ry2 = self._circle_circle_collision_response(bodya.velx, bodya.vely,
-                #                                                             bodya.mass, bodyb.velx,
-                #                                                             bodyb.vely, bodyb.mass)
-                # bodya.velx = rx1
-                # bodya.vely = ry1
-                # bodyb.velx = rx2
-                # bodyb.vely = ry2
+                vx1, vy1, vx2, vy2 = self._circle_circle_response(bodya, bodyb)
+                bodya.x -= vx1
+                bodya.y -= vy1
+                bodyb.x += vx2
+                bodyb.y += vy2
