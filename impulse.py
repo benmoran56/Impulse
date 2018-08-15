@@ -197,7 +197,8 @@ class Space:
         velx = -_math.cos(radians) * overlap
         vely = _math.sin(radians) * overlap
 
-        return velx / bodya.mass, vely / bodya.mass, velx / bodyb.mass, vely / bodyb.mass
+        return (velx / bodya.mass, vely / bodya.mass,
+                velx / bodyb.mass, vely / bodyb.mass)
 
     def step(self, *_):
 
