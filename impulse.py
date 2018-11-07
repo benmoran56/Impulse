@@ -217,12 +217,14 @@ class Space:
 
         # Second, check for collisions
 
-        # hits = _broad_phase(self.bodies, depth=1)
+        hits = _broad_phase(self.bodies, depth=1)
 
-        for bodya, bodyb in _combinations(self.bodies, 2):
-            if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
-                vx1, vy1, vx2, vy2 = self._circle_circle_response(bodya, bodyb)
-                bodya.x -= vx1
-                bodya.y -= vy1
-                bodyb.x += vx2
-                bodyb.y += vy2
+
+        ##### Circle - Circle collisions
+        # for bodya, bodyb in _combinations(self.bodies, 2):
+        #     if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
+        #         vx1, vy1, vx2, vy2 = self._circle_circle_response(bodya, bodyb)
+        #         bodya.x -= vx1
+        #         bodya.y -= vy1
+        #         bodyb.x += vx2
+        #         bodyb.y += vy2

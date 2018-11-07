@@ -160,16 +160,16 @@ space = impulse.Space(gravity=0.005, drag=0.94)
 # Initialize Esper world, and create a "player" Entity with a few Components:
 world = esper.World()
 player = world.create_entity()
-world.add_component(player, Circle(x=100, y=100, radius=25, batch=batch))
-world.add_component(player, space.create_circle(x=100, y=100, radius=25, mass=5))
+world.add_component(player, Square(x=100, y=100, width=30, height=30, batch=batch))
+world.add_component(player, space.create_box(x=100, y=100, width=30, height=30, mass=5))
 world.add_component(player, Command())
 world.add_component(player, Player())
 
 for i in range(100):
     x = random.randint(0, RESOLUTION[0])
     y = random.randint(0, RESOLUTION[1])
-    world.create_entity(Circle(x=x, y=x, radius=25, batch=batch, color=(55, 55, 100)),
-                        space.create_circle(x, y, radius=25, mass=0.5))
+    world.create_entity(Square(x=x, y=x, width=25, height=25, batch=batch, color=(55, 55, 100)),
+                        space.create_box(x, y, width=25, height=25, mass=0.5))
 
 # Create some Processor instances, and asign them to the World to be processed:
 world.add_processor(CommandProcessor(minx=0, miny=0, maxx=RESOLUTION[0], maxy=RESOLUTION[1]))
