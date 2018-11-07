@@ -208,12 +208,12 @@ class Space:
         terminal = self.terminal
         drag = self.drag
 
-        for item in self.bodies:
-            item.x += item.velx
-            item.y += item.vely
-            item.velx *= drag
-            item.vely *= drag
-            item.vely = max(item.vely - gravity * item.mass, terminal)
+        for body in self.bodies:
+            body.x += body.velx
+            body.y += body.vely
+            body.velx *= drag
+            body.vely *= drag
+            body.vely = max(body.vely - gravity * body.mass, terminal)
 
         # Second, check for collisions
 
