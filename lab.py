@@ -131,7 +131,8 @@ class CommandProcessor(esper.Processor):
         return vel_x, vel_y
 
     def process(self, dt):
-        for ent, (circle, cmd, _) in self.world.get_components(impulse.Circle, Command, Player):
+        # for ent, (circle, cmd, _) in self.world.get_components(impulse.Circle, Command, Player):
+        for ent, (circle, cmd, _) in self.world.get_components(impulse.Box, Command, Player):
             velx, vely = self._calc_vel(cmd.left, cmd.right, cmd.up, cmd.down, length=3)
             circle.velx = velx
             circle.vely = vely
@@ -140,8 +141,8 @@ class CommandProcessor(esper.Processor):
 class PhysicsProcessor(esper.Processor):
 
     def process(self, dt):
-        # for ent, (box, square) in self.world.get_components(impulse.Box, Square):
-        #     square.position = box.x, box.y
+        for ent, (box, square) in self.world.get_components(impulse.Box, Square):
+            square.position = box.x, box.y
 
         for ent, (phys_circ, circle) in self.world.get_components(impulse.Circle, Circle):
             circle.position = phys_circ.x, phys_circ.y
@@ -169,7 +170,7 @@ for i in range(100):
     x = random.randint(0, RESOLUTION[0])
     y = random.randint(0, RESOLUTION[1])
     world.create_entity(Square(x=x, y=x, width=25, height=25, batch=batch, color=(55, 55, 100)),
-                        space.create_box(x, y, width=25, height=25, mass=0.5))
+                        space.create_box(x, y, width=25, height=25, mass=None))
 
 # Create some Processor instances, and asign them to the World to be processed:
 world.add_processor(CommandProcessor(minx=0, miny=0, maxx=RESOLUTION[0], maxy=RESOLUTION[1]))

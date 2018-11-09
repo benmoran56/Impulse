@@ -200,6 +200,48 @@ class Space:
         return (velx / bodya.mass, vely / bodya.mass,
                 velx / bodyb.mass, vely / bodyb.mass)
 
+    @staticmethod
+    def _check_overlap(body_a, body_b):
+        aleft, atop, aright, abottom = body_a.aabb
+        bleft, btop, bright, bbottom = body_b.aabb
+        return bleft < aright and bright > aleft and btop < abottom and bbottom > atop
+
+    @staticmethod
+    def _get_max_overlap(static_body, moveable_body):
+        aleft, atop, aright, abottom = static_body
+        bleft, btop, bright, bbottom = moveable_body
+        left = (aleft - bright, "left")
+        top = (btop - abottom, "top")
+        right = (-(aright - bleft), "right")
+        bottom = (-(bbottom - atop), "bottom")
+        return max(left, bottom, right, top)
+
+    def _box_box_response(self, bodya, bodyb):
+        overlap, side = self._get_max_overlap(bodya.aabb, bodyb.aabb)
+
+        acx, acy = bodya.center_position
+        bcx, bcy = bodyb.center_position
+
+        radians = _math.atan2(bcy - acy, acx - bcx)
+
+        velx = -_math.cos(radians) * overlap / 2
+        vely = _math.sin(radians) * overlap / 2
+
+        return (velx / bodya.mass, vely / bodya.mass,
+                velx / bodyb.mass, vely / bodyb.mass)
+
+    def _box_staticbox_response(self, bodya, bodyb):
+        overlap, side = self._get_max_overlap(bodya.aabb, bodyb.aabb)
+
+        acx, acy = bodya.center_position
+        bcx, bcy = bodyb.center_position
+
+        radians = _math.atan2(bcy - acy, acx - bcx)
+        velx = -_math.cos(radians) * overlap / 2
+        vely = _math.sin(radians) * overlap / 2
+
+        return velx, vely
+
     def step(self, *_):
 
         # First, update all positions
@@ -217,10 +259,22 @@ class Space:
 
         # Second, check for collisions
 
-        hits = _broad_phase(self.bodies, depth=1)
+        # hits =  _broad_phase(self.bodies, depth=1)
+        # for bodya, bodyb in hits:
+        #     vx1, vy1, vx2, vy2 = self._box_box_response(bodya, bodyb)
+        #     bodya.x -= vx1
+        #     bodya.y -= vy1
+        #     bodyb.x -= vx2
+        #     bodyb.y -= vy2
 
+        for bodya in self.bodies:
+            for bodyb in self.static_bodies:
+                if self._check_overlap(bodya, bodyb):
+                    vx, vy = self._box_staticbox_response(bodya, bodyb)
+                    bodya.x += vx
+                    bodya.y += vy
 
-        ##### Circle - Circle collisions
+    ##### Circle - Circle collisions
         # for bodya, bodyb in _combinations(self.bodies, 2):
         #     if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
         #         vx1, vy1, vx2, vy2 = self._circle_circle_response(bodya, bodyb)
