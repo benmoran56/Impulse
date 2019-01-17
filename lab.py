@@ -165,7 +165,7 @@ world.add_component(player, space.create_circle(x=100, y=100, radius=25))
 world.add_component(player, Command())
 world.add_component(player, Player())
 
-for i in range(100):
+for i in range(50):
     x = random.randint(0, RESOLUTION[0])
     y = random.randint(0, RESOLUTION[1])
     world.create_entity(Circle(x=x, y=x, radius=25, batch=batch, color=(55, 55, 100)),
