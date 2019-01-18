@@ -35,7 +35,7 @@ class Circle(Shape):
         self.radius = radius
         self.step = 0.5
         self.color = color
-        self.vlist = batch.add(36, pyglet.gl.GL_TRIANGLES, None, 'v2f', 'c3B')
+        self.vlist = batch.add(39, pyglet.gl.GL_TRIANGLES, None, 'v2f', 'c3B')
         self._update_vlist()
 
     @lru_cache()
@@ -64,8 +64,10 @@ class Circle(Shape):
             vertices.extend(triangle)
             last = point
 
+        vertices.extend((x, y, x + points[0], y + points[1], x + points[-2], y + points[-1]))
+
         self.vlist.vertices[:] = vertices
-        self.vlist.colors[:] = list(self.color * 36)
+        self.vlist.colors[:] = list(self.color * 39)
 
 
 class Square(Shape):
@@ -131,8 +133,8 @@ class CommandProcessor(esper.Processor):
         return vel_x, vel_y
 
     def process(self, dt):
-        # for ent, (circle, cmd, _) in self.world.get_components(impulse.Circle, Command, Player):
-        for ent, (circle, cmd, _) in self.world.get_components(impulse.Box, Command, Player):
+        for ent, (circle, cmd, _) in self.world.get_components(impulse.Circle, Command, Player):
+        # for ent, (circle, cmd, _) in self.world.get_components(impulse.Box, Command, Player):
             velx, vely = self._calc_vel(cmd.left, cmd.right, cmd.up, cmd.down, length=3)
             circle.velx = velx
             circle.vely = vely
@@ -159,18 +161,25 @@ batch = pyglet.graphics.Batch()
 space = impulse.Space(gravity=0.005, drag=0.94)
 
 # Initialize Esper world, and create a "player" Entity with a few Components:
+SIZE = 30
+
 world = esper.World()
 player = world.create_entity()
-world.add_component(player, Square(x=100, y=100, width=30, height=30, batch=batch))
-world.add_component(player, space.create_box(x=100, y=100, width=30, height=30, mass=5))
 world.add_component(player, Command())
 world.add_component(player, Player())
+# world.add_component(player, Square(x=100, y=100, width=SIZE, height=SIZE, batch=batch))
+# world.add_component(player, space.create_box(x=100, y=100, width=30, height=30, mass=5))
+world.add_component(player, Circle(x=100, y=100, radius=SIZE/2, batch=batch))
+world.add_component(player, space.create_circle(x=100, y=100, radius=SIZE/2))
 
-for i in range(100):
+for i in range(10):
     x = random.randint(0, RESOLUTION[0])
     y = random.randint(0, RESOLUTION[1])
-    world.create_entity(Square(x=x, y=x, width=25, height=25, batch=batch, color=(55, 55, 100)),
-                        space.create_box(x, y, width=25, height=25, mass=None))
+    world.create_entity(Square(x=x, y=x, width=SIZE, height=SIZE, batch=batch, color=(55, 55, 100)),
+                        space.create_box(x, y, width=SIZE, height=SIZE, mass=None))
+    # world.create_entity(Circle(x, y, radius=SIZE/2, batch=batch, color=(55, 11, 22)),
+    #                     space.create_circle(x, y, 15))
+
 
 # Create some Processor instances, and asign them to the World to be processed:
 world.add_processor(CommandProcessor(minx=0, miny=0, maxx=RESOLUTION[0], maxy=RESOLUTION[1]))
