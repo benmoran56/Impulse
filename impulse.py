@@ -19,6 +19,8 @@ def _autoslots(cls):
 
 @_autoslots
 class Box:
+    typeid = 0
+
     def __init__(self, x, y, width, height, mass=1):
         self.x = x
         self.y = y
@@ -39,6 +41,8 @@ class Box:
 
 @_autoslots
 class Circle:
+    typeid = 1
+
     def __init__(self, x, y, radius, mass=1):
         self.x = x
         self.y = y
@@ -64,81 +68,9 @@ class Circle:
     def xyr(self):
         return self.x, self.y, self.radius
 
-
-def _broad_phase(bodies, region=None, depth=4):
-    depth -= 1
-    if depth == 0:
-        hits = set()
-        for bodya, bodyb in _combinations(bodies, 2):
-            if bodyb.x < bodya.x + bodya.width and bodyb.x + bodyb.width > bodya.x and\
-               bodyb.y < bodya.y + bodya.height and bodyb.y + bodyb.height > bodya.y:
-                hits.add((bodya, bodyb))
-        return hits
-
-    if region:
-        region_l, region_b, region_r, region_t = region
-    elif not bodies:
-        return set()
-    else:
-        l_body = min(bodies, key=lambda b: b.x)
-        b_body = min(bodies, key=lambda b: b.y)
-        r_body = max(bodies, key=lambda b: b.x)
-        t_body = max(bodies, key=lambda b: b.y)
-        region_l = l_body.x - l_body.width
-        region_b = b_body.y - b_body.height
-        region_r = r_body.x + r_body.width
-        region_t = t_body.y + t_body.height
-
-    center_x = (region_l + region_r) / 2
-    center_y = (region_b + region_t) / 2
-
-    current_bodies = list()
-    nw_bodies = list()
-    ne_bodies = list()
-    se_bodies = list()
-    sw_bodies = list()
-    hits = set()
-
-    for body in bodies:
-        left, bottom, right, top = body.aabb
-
-        in_nw = top >= center_y and left <= center_x
-        in_sw = bottom <= center_y and left <= center_x
-        in_ne = top >= center_y and right >= center_x
-        in_se = bottom <= center_y and right >= center_x
-
-        # If it overlaps all 4 quadrants, insert it at the current depth.
-        # Otherwise, add it to every quadrant that it overlaps.
-        if in_nw and in_ne and in_se and in_sw:
-            current_bodies.append(body)
-        else:
-            if in_nw:
-                nw_bodies.append(body)
-            if in_ne:
-                ne_bodies.append(body)
-            if in_se:
-                se_bodies.append(body)
-            if in_sw:
-                sw_bodies.append(body)
-
-    # Process the sub-quadrants, recursively.
-    if nw_bodies:
-        hits |= _broad_phase(nw_bodies, (region_l, center_y, center_x, region_t), depth)
-    if ne_bodies:
-        hits |= _broad_phase(ne_bodies, (center_x, center_y, region_r, region_t), depth)
-    if se_bodies:
-        hits |= _broad_phase(se_bodies, (center_x, region_b, region_r, center_y), depth)
-    if sw_bodies:
-        hits |= _broad_phase(sw_bodies, (region_l, region_b, center_x, center_y), depth)
-
-    for bodya, bodyb in _combinations(current_bodies, 2):
-        if (bodyb.x < bodya.x + bodya.width and
-           bodyb.x + bodyb.width > bodya.x and
-           bodyb.y < bodya.y + bodya.height and
-           bodyb.y + bodyb.height > bodya.y):
-            hits.add((bodya, bodyb))
-
-    return hits
+    @property
+    def center_position(self):
+        return self.x, self.y
 
 
 class Space:
@@ -150,7 +82,7 @@ class Space:
         self.bodies = set()
         self.static_bodies = set()
 
-    def add_body(self, body):
+    def _add_body(self, body):
         if not body.mass:
             self.static_bodies.add(body)
         else:
@@ -158,18 +90,13 @@ class Space:
 
     def create_box(self, x, y, width, height, mass=1):
         box = Box(x, y, width, height, mass)
-        self.add_body(box)
+        self._add_body(box)
         return box
 
     def create_circle(self, x, y, radius, mass=1):
         circle = Circle(x, y, radius, mass)
-        self.add_body(circle)
+        self._add_body(circle)
         return circle
-
-    @_lru_cache()
-    def _circle_to_circle(self, x1, y1, r1, x2, y2, r2):
-        """Return True if two Circles overlap."""
-        return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
 
     @_lru_cache()
     def _degrees_to_vec(self, degrees):
@@ -188,20 +115,16 @@ class Space:
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
 
-    def _circle_circle_response(self, bodya, bodyb):
-
-        distance = ((bodya.x - bodyb.x) ** 2 + (bodya.y - bodyb.y) ** 2) ** 0.5
-        overlap = bodya.radius + bodyb.radius - distance
-        radians = _math.atan2(bodyb.y - bodya.y, bodya.x - bodyb.x)
-
-        velx = -_math.cos(radians) * overlap
-        vely = _math.sin(radians) * overlap
-
-        return (velx / bodya.mass, vely / bodya.mass,
-                velx / bodyb.mass, vely / bodyb.mass)
+    # Check overlap methods #################
 
     @staticmethod
-    def _check_overlap(body_a, body_b):
+    def _circle_circle_overlap(x1, y1, r1, x2, y2, r2):
+        """Return True if two Circles overlap."""
+        return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
+
+    @staticmethod
+    def _box_box_overlap(body_a, body_b):
+        """Return True if two Boxes overlap."""
         aleft, atop, aright, abottom = body_a.aabb
         bleft, btop, bright, bbottom = body_b.aabb
         return bleft < aright and bright > aleft and btop < abottom and bbottom > atop
@@ -216,31 +139,34 @@ class Space:
         bottom = (-(bbottom - atop), "bottom")
         return max(left, bottom, right, top)
 
-    def _box_box_response(self, bodya, bodyb):
-        overlap, side = self._get_max_overlap(bodya.aabb, bodyb.aabb)
+    ###########################
 
-        acx, acy = bodya.center_position
-        bcx, bcy = bodyb.center_position
+    @staticmethod
+    def _circle_circle_response(bodya, bodyb):
 
-        radians = _math.atan2(bcy - acy, acx - bcx)
+        distance = ((bodya.x - bodyb.x) ** 2 + (bodya.y - bodyb.y) ** 2) ** 0.5
+        overlap = bodya.radius + bodyb.radius - distance
+        radians = _math.atan2(bodyb.y - bodya.y, bodya.x - bodyb.x)
 
-        velx = -_math.cos(radians) * overlap / 2
-        vely = _math.sin(radians) * overlap / 2
+        velx = -_math.cos(radians) * overlap
+        vely = _math.sin(radians) * overlap
 
-        return (velx / bodya.mass, vely / bodya.mass,
-                velx / bodyb.mass, vely / bodyb.mass)
+        return (velx / bodya.mass, vely / bodya.mass, velx / bodyb.mass, vely / bodyb.mass)
 
     def _box_staticbox_response(self, bodya, bodyb):
         overlap, side = self._get_max_overlap(bodya.aabb, bodyb.aabb)
 
-        acx, acy = bodya.center_position
-        bcx, bcy = bodyb.center_position
+        if side == "top":
+            return 0, overlap
+        if side == "bottom":
+            return 0, -overlap
+        if side == "left":
+            return -overlap, 0
+        if side == "right":
+            return overlap, 0
 
-        radians = _math.atan2(bcy - acy, acx - bcx)
-        velx = -_math.cos(radians) * overlap / 2
-        vely = _math.sin(radians) * overlap / 2
-
-        return velx, vely
+    def _circle_staticbox_response(self, bodya, bodyb):
+        return 0, 0
 
     def step(self, *_):
 
@@ -257,28 +183,23 @@ class Space:
             body.vely *= drag
             body.vely = max(body.vely - gravity * body.mass, terminal)
 
-        # Second, check for collisions
+        # Next, handle collision response
 
-        # hits =  _broad_phase(self.bodies, depth=1)
-        # for bodya, bodyb in hits:
-        #     vx1, vy1, vx2, vy2 = self._box_box_response(bodya, bodyb)
-        #     bodya.x -= vx1
-        #     bodya.y -= vy1
-        #     bodyb.x -= vx2
-        #     bodyb.y -= vy2
+        box_box_overlap = self._box_box_overlap
+        box_staticbox_response = self._box_staticbox_response
+        circle_staticbox_response = self._circle_staticbox_response
 
-        for bodya in self.bodies:
-            for bodyb in self.static_bodies:
-                if self._check_overlap(bodya, bodyb):
-                    vx, vy = self._box_staticbox_response(bodya, bodyb)
-                    bodya.x += vx
-                    bodya.y += vy
+        for body in self.bodies:
 
-    ##### Circle - Circle collisions
-        # for bodya, bodyb in _combinations(self.bodies, 2):
-        #     if self._circle_to_circle(*bodya.xyr, *bodyb.xyr):
-        #         vx1, vy1, vx2, vy2 = self._circle_circle_response(bodya, bodyb)
-        #         bodya.x -= vx1
-        #         bodya.y -= vy1
-        #         bodyb.x += vx2
-        #         bodyb.y += vy2
+            if body.typeid == 0:    # BOX
+                for static_body in self.static_bodies:
+                    if box_box_overlap(body, static_body):
+                        resx, resy = box_staticbox_response(body, static_body)
+                        body.x += resx
+                        body.y += resy
+            elif body.typeid == 1:  # CIRCLE
+                for static_body in self.static_bodies:
+                    if box_box_overlap(body, static_body):
+                        resx, resy = circle_staticbox_response(body, static_body)
+                        body.x += resx
+                        body.y += resy
