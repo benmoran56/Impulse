@@ -130,7 +130,7 @@ class Space:
         return bleft < aright and bright > aleft and btop < abottom and bbottom > atop
 
     @staticmethod
-    def _get_max_overlap(static_body, moveable_body):
+    def _get_max_aabb_overlap(static_body, moveable_body):
         aleft, atop, aright, abottom = static_body
         bleft, btop, bright, bbottom = moveable_body
         left = (aleft - bright, "left")
@@ -151,10 +151,10 @@ class Space:
         velx = -_math.cos(radians) * overlap
         vely = _math.sin(radians) * overlap
 
-        return (velx / bodya.mass, vely / bodya.mass, velx / bodyb.mass, vely / bodyb.mass)
+        return velx / bodya.mass, vely / bodya.mass, velx / bodyb.mass, vely / bodyb.mass
 
     def _box_staticbox_response(self, bodya, bodyb):
-        overlap, side = self._get_max_overlap(bodya.aabb, bodyb.aabb)
+        overlap, side = self._get_max_aabb_overlap(bodya.aabb, bodyb.aabb)
 
         if side == "top":
             return 0, overlap
@@ -164,9 +164,6 @@ class Space:
             return -overlap, 0
         if side == "right":
             return overlap, 0
-
-    def _circle_staticbox_response(self, bodya, bodyb):
-        return 0, 0
 
     def step(self, *_):
 
@@ -187,7 +184,6 @@ class Space:
 
         box_box_overlap = self._box_box_overlap
         box_staticbox_response = self._box_staticbox_response
-        circle_staticbox_response = self._circle_staticbox_response
 
         for body in self.bodies:
 
@@ -195,11 +191,5 @@ class Space:
                 for static_body in self.static_bodies:
                     if box_box_overlap(body, static_body):
                         resx, resy = box_staticbox_response(body, static_body)
-                        body.x += resx
-                        body.y += resy
-            elif body.typeid == 1:  # CIRCLE
-                for static_body in self.static_bodies:
-                    if box_box_overlap(body, static_body):
-                        resx, resy = circle_staticbox_response(body, static_body)
                         body.x += resx
                         body.y += resy

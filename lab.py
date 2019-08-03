@@ -133,11 +133,11 @@ class CommandProcessor(esper.Processor):
         return vel_x, vel_y
 
     def process(self, dt):
-        for ent, (circle, cmd, _) in self.world.get_components(impulse.Circle, Command, Player):
-        # for ent, (circle, cmd, _) in self.world.get_components(impulse.Box, Command, Player):
+        # for ent, (shape, cmd, _) in self.world.get_components(impulse.Circle, Command, Player):
+        for ent, (shape, cmd, _) in self.world.get_components(impulse.Box, Command, Player):
             velx, vely = self._calc_vel(cmd.left, cmd.right, cmd.up, cmd.down, length=3)
-            circle.velx = velx
-            circle.vely = vely
+            shape.velx = velx
+            shape.vely = vely
 
 
 class PhysicsProcessor(esper.Processor):
@@ -167,18 +167,31 @@ world = esper.World()
 player = world.create_entity()
 world.add_component(player, Command())
 world.add_component(player, Player())
-# world.add_component(player, Square(x=100, y=100, width=SIZE, height=SIZE, batch=batch))
-# world.add_component(player, space.create_box(x=100, y=100, width=30, height=30, mass=5))
-world.add_component(player, Circle(x=100, y=100, radius=SIZE/2, batch=batch))
-world.add_component(player, space.create_circle(x=100, y=100, radius=SIZE/2))
+world.add_component(player, Square(x=100, y=100, width=SIZE, height=SIZE, batch=batch))
+world.add_component(player, space.create_box(x=100, y=100, width=30, height=30, mass=5))
+#world.add_component(player, Circle(x=100, y=100, radius=SIZE/2, batch=batch))
+#world.add_component(player, space.create_circle(x=100, y=100, radius=SIZE/2))
 
 for i in range(10):
-    x = random.randint(0, RESOLUTION[0])
-    y = random.randint(0, RESOLUTION[1])
-    world.create_entity(Square(x=x, y=x, width=SIZE, height=SIZE, batch=batch, color=(55, 55, 100)),
+    x = random.randint(55, RESOLUTION[0])
+    y = random.randint(55, RESOLUTION[1])
+    world.create_entity(Square(x=x, y=y, width=SIZE, height=SIZE, batch=batch, color=(55, 55, 100)),
                         space.create_box(x, y, width=SIZE, height=SIZE, mass=None))
     # world.create_entity(Circle(x, y, radius=SIZE/2, batch=batch, color=(55, 11, 22)),
     #                     space.create_circle(x, y, 15))
+
+x = y = 10
+for i in range(10):
+    world.create_entity(Square(x=x, y=x, width=SIZE, height=SIZE, batch=batch, color=(55, 55, 100)),
+                        space.create_box(x, y, width=SIZE, height=SIZE, mass=None))
+    y += SIZE
+
+x = 10 + SIZE
+y = 10
+for i in range(10):
+    world.create_entity(Square(x=x, y=x, width=SIZE, height=SIZE, batch=batch, color=(55, 55, 100)),
+                        space.create_box(x, y, width=SIZE, height=SIZE, mass=None))
+    x += SIZE
 
 
 # Create some Processor instances, and asign them to the World to be processed:
