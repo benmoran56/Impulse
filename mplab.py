@@ -19,10 +19,9 @@ class Item:
     def _auto_upd_cmd(self):
         return struct.pack(b'BIii', UPD, self.ident, self._x, self._y)
 
-
     def _send_cmd(self):
         self.space.send_command(self._auto_upd_cmd())
-        
+
     @property
     def x(self):
         return self._x
@@ -68,11 +67,12 @@ class Space(Process):
         self._pending_commands = []
         self._command_buffer = bytearray()
 
-    def _parse_raw_bytes(self, commands): #commands is bytes-like
-        while len(commands):
+    def _parse_raw_bytes(self, commands):  # commands is bytes-like
+        print(commands)
+        while commands:
             cmd = commands[0]
             if cmd == ADD:
-                ident, x, y = struct.unpack(b'Iii',commands[1:13])
+                ident, x, y = struct.unpack(b'Iii', commands[1:13])
                 self.items[ident] = Item(x, y)
                 commands = commands[13:]
             elif cmd == DEL:
@@ -83,19 +83,20 @@ class Space(Process):
                 # Update local positions
                 pass
 
-    def _autopack(self, *command):
+    @staticmethod
+    def _autopack(*command):
         cmd = command[0]
-        print(*command)
+        # print(*command)
         if cmd == ADD:
             return struct.pack(b'cIii', cmd.to_bytes(1, byteorder=sys.byteorder), *command[1:4])
         elif cmd == DEL:
             return struct.pack(b'cI', cmd.to_bytes(1, byteorder=sys.byteorder), *command[1:2])
-    
+
     def run(self):
         while True:
             commands = self.command_queue.get()
-            for cmd in commands:
-                self._parse_raw_bytes(cmd)
+            self._parse_raw_bytes(commands)
+
             print("Items in dict: ", self.items.keys())
             # Step physics world from here...
             # Anything that moves should send an UPD command back.
@@ -109,59 +110,60 @@ class Space(Process):
         item.space = self
         return item
 
-    def add_command(bytes_like):
+    def add_command(self, bytes_like):
         self._command_buffer += bytes_like
-    
+
     def delete_item(self, ident):
         self._command_buffer += self._autopack(DEL, ident)
 
     def step(self):
         # Queue get here, and update movement locally
+        print(self._command_buffer)
         self.command_queue.put(self._command_buffer)
-       
+        self._command_buffer.clear()
 
-class CommandIO():
+
+class CommandIO:
     def __init__(self, b=b"", space=None):
         if not space:
             self.space = Space()
         else:
             self.space = space
         self.write(self.b)
-    
-    def write(self, b): #simple unbuffered write class
+
+    def write(self, b):  # simple unbuffered write class
         self.space.add_command(b)
         return len(b)
 
-    def readable():
+    def readable(self):
         return False
 
-    def read():
+    def read(self):
         return None
-        
-
 
 
 if __name__ == '__main__':
     space = Space()
     space.start()
 
-
     items = []
     # ADD a bunch of new items:
     for i in range(10):
-        x, y = randint(0, 100), randint(0, 100)
-        items.append(space.create_item(x, y))
+        itemx, itemy = randint(0, 100), randint(0, 100)
+        items.append(space.create_item(itemx, itemy))
 
+    # Update the simulation:
     space.step()
     time.sleep(1)
 
+    # Simulate "locally" deleted items:
     items.pop(0)
     items.pop(3)
     items.pop(4)
     items.pop(6)
 
+    # Update the simulation:
     space.step()
 
     time.sleep(4)
     print("Exiting.")
-
