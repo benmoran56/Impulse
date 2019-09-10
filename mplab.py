@@ -1,5 +1,5 @@
 from random import randint
-from multiprocessing import Process, Queue
+from multiprocessing import Process, Queue, Pipe
 import struct
 import sys
 import time
@@ -58,9 +58,7 @@ class Space(Process):
     def __init__(self):
         super().__init__()
         self.daemon = True
-        self.command_queue = Queue()
-        self.event_queue = Queue()
-
+        self.pipe_in, self.pipe_out = Pipe(duplex=True)
         self.items = {}
 
         self.next_id = 0
@@ -94,10 +92,11 @@ class Space(Process):
 
     def run(self):
         while True:
-            commands = self.command_queue.get()
-            self._parse_raw_bytes(commands)
+            if self.pipe_in.poll():
+                commands = self.pipe_in.recv_bytes()
+                self._parse_raw_bytes(commands)
 
-            print("Items in dict: ", self.items.keys())
+            #print("Items in dict: ", self.items.keys())
             # Step physics world from here...
             # Anything that moves should send an UPD command back.
 
@@ -114,17 +113,19 @@ class Space(Process):
         self._command_buffer += bytes_like
 
     def delete_item(self, ident):
+        print("deleting", ident)
         self._command_buffer += self._autopack(DEL, ident)
 
     def step(self):
         # Queue get here, and update movement locally
-        print(self._command_buffer)
-        self.command_queue.put(self._command_buffer)
+        #print(self._command_buffer)
+        self.pipe_in.send_bytes(self._command_buffer)
         self._command_buffer.clear()
 
 
 class CommandIO:
     def __init__(self, b=b"", space=None):
+        self.b = b
         if not space:
             self.space = Space()
         else:
