@@ -60,10 +60,10 @@ class Space(Process):
         self.daemon = True
         self.pipe_in, self.pipe_out = Pipe(duplex=True)
         self.items = {}
-
         self.next_id = 0
         self._pending_commands = []
         self._command_buffer = bytearray()
+        self._command_buffer_out = bytearray()
 
     def _parse_raw_bytes(self, commands):  # commands is bytes-like
         print(commands)
@@ -78,7 +78,6 @@ class Space(Process):
                 del self.items[ident]
                 commands = commands[5:]
             elif cmd == UPD:
-                # Update local positions
                 pass
 
     @staticmethod
@@ -112,6 +111,9 @@ class Space(Process):
     def add_command(self, bytes_like):
         self._command_buffer += bytes_like
 
+    def add_command_out(self, bytes_like):
+        self._command_buffer_out += bytes_like
+
     def delete_item(self, ident):
         print("deleting", ident)
         self._command_buffer += self._autopack(DEL, ident)
@@ -121,6 +123,9 @@ class Space(Process):
         #print(self._command_buffer)
         self.pipe_in.send_bytes(self._command_buffer)
         self._command_buffer.clear()
+
+        self.pipe_out.send_bytes(self._command_buffer_out)
+        self._command_buffer_out.clear()
 
 
 class CommandIO:
