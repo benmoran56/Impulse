@@ -59,8 +59,8 @@ class CommandProcessor(esper.Processor):
     def process(self, dt):
         for ent, (box, cmd, _) in self.world.get_components(mplab.Body, Command, Player):
             velx, vely = self._calc_vel(cmd.left, cmd.right, cmd.up, cmd.down, length=3)
-            box.velx = velx
-            box.vely = vely
+            box.x += velx
+            box.y += vely
 
 
 class PhysicsProcessor(esper.Processor):
@@ -95,7 +95,7 @@ for i in range(10):
     x = random.randint(55, RESOLUTION[0])
     y = random.randint(55, RESOLUTION[1])
     world.create_entity(Rectangle(x=x, y=y, width=SIZE, height=SIZE, batch=batch, color=(55, 55, 100)),
-                        space.create_box(x, y, width=SIZE, height=SIZE, mass=None))
+                        space.create_box(x, y, width=SIZE, height=SIZE))
 
 
 # Create some Processor instances, and asign them to the World to be processed:
