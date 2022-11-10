@@ -1,8 +1,14 @@
 import dis as _dis
 import math as _math
 
+import pyglet
+
 from itertools import combinations as _combinations
 from functools import lru_cache as _lru_cache
+
+
+# TODO: debug
+my_point = pyglet.shapes.Circle(200, 200, 5, 20, (75, 75, 255))
 
 
 def _autoslots(cls):
@@ -17,9 +23,13 @@ def _autoslots(cls):
     return type(cls.__name__, cls.__bases__, cls_dict)
 
 
+_BOX = 0
+_CIRCLE = 1
+
+
 @_autoslots
 class Box:
-    typeid = 0
+    typeid = _BOX
 
     def __init__(self, x, y, width, height, mass=1):
         self.x = x
@@ -41,7 +51,7 @@ class Box:
 
 @_autoslots
 class Circle:
-    typeid = 1
+    typeid = _CIRCLE
 
     def __init__(self, x, y, radius, mass=1):
         self.x = x
@@ -115,55 +125,136 @@ class Space:
     def _convert_to_polar(self, radians, length):
         return length * _math.cos(radians), length * _math.sin(radians)
 
-    # Check overlap methods #################
+    ##########################
+    # Combined check/response
+    ##########################
 
     @staticmethod
-    def _circle_circle_overlap(x1, y1, r1, x2, y2, r2):
-        """Return True if two Circles overlap."""
-        return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
+    def _circle_static_circle(circlea, circleb):
+        # Check:
+        x1, y1, r1 = circlea.xyr
+        x2, y2, r2 = circleb.xyr
+        if not (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2:
+            return False
+        # Response:
+        distance = ((circlea.x - circleb.x) ** 2 + (circlea.y - circleb.y) ** 2) ** 0.5
+        overlap = circlea.radius + circleb.radius - distance
+        radians = _math.atan2(circleb.y - circlea.y, circlea.x - circleb.x)
+
+        circlea.x += _math.cos(radians) * overlap
+        circlea.y += -_math.sin(radians) * overlap
+        return True
 
     @staticmethod
-    def _box_box_overlap(body_a, body_b):
-        """Return True if two Boxes overlap."""
-        aleft, atop, aright, abottom = body_a.aabb
-        bleft, btop, bright, bbottom = body_b.aabb
-        return bleft < aright and bright > aleft and btop < abottom and bbottom > atop
+    def _circle_static_box(circle, box):
+        cx, cy, radius = circle.xyr
+        l, b, r, t = box.aabb
+
+        # Closest point on the Rect:
+        px = max(l, min(r, cx))
+        py = max(b, min(t, cy))
+
+        distance = _math.dist((cx, cy), (px, py))
+
+        if distance <= radius:
+            depth = distance - radius
+            radians = _math.atan2(py - cy, cx - px)
+            circle.x = cx + depth * -_math.cos(radians)
+            circle.y = cy + depth * _math.sin(radians)
+            return True
+
+        return False
 
     @staticmethod
-    def _get_max_aabb_overlap(static_body, moveable_body):
-        aleft, atop, aright, abottom = static_body
-        bleft, btop, bright, bbottom = moveable_body
+    def _box_static_box(box, staticbox):
+        aleft, atop, aright, abottom = box.aabb
+        bleft, btop, bright, bbottom = staticbox.aabb
+        if not bleft < aright and bright > aleft and btop < abottom and bbottom > atop:
+            return False
+
         left = (aleft - bright, "left")
         top = (btop - abottom, "top")
         right = (-(aright - bleft), "right")
         bottom = (-(bbottom - atop), "bottom")
-        return max(left, bottom, right, top)
-
-    ###########################
-
-    @staticmethod
-    def _circle_circle_response(bodya, bodyb):
-
-        distance = ((bodya.x - bodyb.x) ** 2 + (bodya.y - bodyb.y) ** 2) ** 0.5
-        overlap = bodya.radius + bodyb.radius - distance
-        radians = _math.atan2(bodyb.y - bodya.y, bodya.x - bodyb.x)
-
-        velx = -_math.cos(radians) * overlap
-        vely = _math.sin(radians) * overlap
-
-        return velx / bodya.mass, vely / bodya.mass, velx / bodyb.mass, vely / bodyb.mass
-
-    def _box_staticbox_response(self, bodya, bodyb):
-        overlap, side = self._get_max_aabb_overlap(bodya.aabb, bodyb.aabb)
+        overlap, side = max(left, bottom, right, top)
 
         if side == "top":
-            return 0, overlap
+            box.y += overlap
         if side == "bottom":
-            return 0, -overlap
+            box.y -= overlap
         if side == "left":
-            return -overlap, 0
+            box.x -= overlap
         if side == "right":
-            return overlap, 0
+            box.y += overlap
+
+        return True
+
+    ########################
+    # Check overlap methods
+    ########################
+
+    # @staticmethod
+    # def _circle_circle_overlap(body_a, body_b):
+    #     """Return True if two Circles overlap."""
+    #     x1, y1, r1 = body_a.x, body_a.y, body_a.radius
+    #     x2, y2, r2 = body_b.x, body_b.y, body_b.radius
+    #     return (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2
+    #
+    # @staticmethod
+    # def _box_box_overlap(body_a, body_b):
+    #     """Return True if two Boxes overlap."""
+    #     aleft, atop, aright, abottom = body_a.aabb
+    #     bleft, btop, bright, bbottom = body_b.aabb
+    #     return bleft < aright and bright > aleft and btop < abottom and bbottom > atop
+    #
+    # @staticmethod
+    # def _get_max_aabb_overlap(static_body, moveable_body):
+    #     aleft, atop, aright, abottom = static_body
+    #     bleft, btop, bright, bbottom = moveable_body
+    #     left = (aleft - bright, "left")
+    #     top = (btop - abottom, "top")
+    #     right = (-(aright - bleft), "right")
+    #     bottom = (-(bbottom - atop), "bottom")
+    #     return max(left, bottom, right, top)
+
+    #########################
+    # Shape response methods
+    #########################
+
+    # @staticmethod
+    # def _circle_circle_response(bodya, bodyb):
+    #
+    #     distance = ((bodya.x - bodyb.x) ** 2 + (bodya.y - bodyb.y) ** 2) ** 0.5
+    #     overlap = bodya.radius + bodyb.radius - distance
+    #     radians = _math.atan2(bodyb.y - bodya.y, bodya.x - bodyb.x)
+    #
+    #     velx = -_math.cos(radians) * overlap
+    #     vely = _math.sin(radians) * overlap
+    #
+    #     return velx / bodya.mass, vely / bodya.mass, velx / bodyb.mass, vely / bodyb.mass
+    #
+    # @staticmethod
+    # def _circle_static_circle_response(bodya, bodyb):
+    #
+    #     distance = ((bodya.x - bodyb.x) ** 2 + (bodya.y - bodyb.y) ** 2) ** 0.5
+    #     overlap = bodya.radius + bodyb.radius - distance
+    #     radians = _math.atan2(bodyb.y - bodya.y, bodya.x - bodyb.x)
+    #
+    #     velx = -_math.cos(radians) * overlap
+    #     vely = _math.sin(radians) * overlap
+    #     return -velx, -vely
+    #
+    # def _box_static_box_response(self, bodya, bodyb):
+    #     overlap, side = self._get_max_aabb_overlap(bodya.aabb, bodyb.aabb)
+    #
+    #     if side == "top":
+    #         return 0, overlap
+    #     if side == "bottom":
+    #         return 0, -overlap
+    #     if side == "left":
+    #         return -overlap, 0
+    #     if side == "right":
+    #         return overlap, 0
 
     def step(self, *_):
 
@@ -182,14 +273,20 @@ class Space:
 
         # Next, handle collision response
 
-        box_box_overlap = self._box_box_overlap
-        box_staticbox_response = self._box_staticbox_response
-
         for body in self.bodies:
 
-            if body.typeid == 0:    # BOX
+            if body.typeid == _BOX:
                 for static_body in self.static_bodies:
-                    if box_box_overlap(body, static_body):
-                        resx, resy = box_staticbox_response(body, static_body)
-                        body.x += resx
-                        body.y += resy
+
+                    if static_body.typeid == _BOX:
+                        res = self._box_static_box(body, static_body)
+                    elif static_body.typeid == _CIRCLE:
+                        print("Unsupported  box - static_circle")
+
+            elif body.typeid == _CIRCLE:
+                for static_body in self.static_bodies:
+
+                    if static_body.typeid == _BOX:
+                        res = self._circle_static_box(body, static_body)
+                    elif static_body.typeid == _CIRCLE:
+                        res = self._circle_static_circle(body, static_body)
