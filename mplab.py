@@ -1,9 +1,10 @@
+import multiprocessing.spawn
 import time
 import struct
-import multiprocessing
 
 from random import randint
 from weakref import WeakValueDictionary
+from itertools import count
 from multiprocessing import Process, Pipe, Queue
 
 
@@ -120,11 +121,6 @@ class Space(Process):
         return struct.pack('5f', cmd, ident, x, y, mass)
 
     # @staticmethod
-    # def _autopack_cmd(cmd, ident, *args):
-    #     fmt = f"{2 + len(args)}f"
-    #     return struct.pack(fmt, cmd, ident, *args)
-    #
-    # @staticmethod
     # def _autounpack_cmd(commands):
     #     while commands:
     #         cmd, length = commands[:8]
@@ -166,9 +162,9 @@ class Space(Process):
                 self.command_buffer_out.clear()
 
     def _update_bodies(self):
+        # This method runs inside the Process
 
         # First, update all positions
-
         gravity = self.gravity
         terminal = self.terminal
         drag = self.drag
@@ -181,7 +177,6 @@ class Space(Process):
             body.vely = max(body.vely - gravity * body.mass, terminal)
 
         # Next, handle collision response
-
         box_box_overlap = self._box_box_overlap
         box_staticbox_response = self._box_staticbox_response
 

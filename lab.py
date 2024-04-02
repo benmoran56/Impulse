@@ -65,8 +65,8 @@ class CommandProcessor(esper.Processor):
 class PhysicsProcessor(esper.Processor):
 
     def process(self, dt):
-        for ent, (box, rectangle) in self.world.get_components(impulse.Box, Rectangle):
-            rectangle.position = box.x, box.y
+        for ent, (phyx_box, rectangle) in self.world.get_components(impulse.Box, Rectangle):
+            rectangle.position = phyx_box.x, phyx_box.y
 
         for ent, (phys_circ, circle) in self.world.get_components(impulse.Circle, Circle):
             circle.position = phys_circ.x, phys_circ.y
