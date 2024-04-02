@@ -1,4 +1,3 @@
-import multiprocessing.spawn
 import time
 import struct
 
@@ -13,17 +12,23 @@ DEL = 1
 UPD = 2
 
 
+def _autopack(cmd, ident, x=0, y=0, w=0, h=0, mass=0):
+    return struct.pack('7f', cmd, ident, x, y, w, h, mass)
+
+
 class Body:
-    def __init__(self, x, y, ident, space):
+    def __init__(self, x, y, width, height, ident, space):
         self._x = x
         self._y = y
+        self._width = width
+        self._height = height
         self.velx = 0
         self.vely = 0
         self.ident = ident
         self.space = space
 
     def _send_update(self):
-        self.space.command_buffer += struct.pack('5f', UPD, self.ident, self._x, self._y, 0)
+        self.space.command_buffer += _autopack(UPD, self.ident, self._x, self._y)
 
     @property
     def x(self):
@@ -54,7 +59,7 @@ class Body:
 
     def __del__(self):
         if self.space:
-            self.space.command_buffer += struct.pack('5f', DEL, self.ident, 0, 0, 0)
+            self.space.command_buffer += _autopack(DEL, self.ident)
 
 
 class ProcessRectangle:
@@ -76,14 +81,14 @@ class ProcessRectangle:
 class Space(Process):
     def __init__(self, gravity=0, drag=0):
         self.cmd_pipe_local, self.cmd_pipe_process = Pipe(duplex=True)
-        self.reply_queue = Queue()
+        # self.reply_queue = Queue()
 
         self.command_buffer = bytearray()
         self.command_buffer_out = bytearray()
 
         self._process_items = {}
         self._local_items = WeakValueDictionary()
-        self.next_id = 0
+        self.next_id = count(start=0)
 
         self.gravity = gravity
         self.terminal = -gravity * 8
@@ -96,11 +101,39 @@ class Space(Process):
         super().__init__(daemon=True)
         self.start()
 
+    def create_box(self, x, y, width=0, height=0, mass=0):
+        ident = next(self.next_id)
+
+        self.command_buffer += _autopack(ADD, ident, x, y, width, height, mass)
+
+        # Return created body:
+        body = Body(x, y, width, height, ident, self)
+        self._local_items[ident] = body
+        return body
+
+    def delete_item(self, ident):
+        self.command_buffer += _autopack(DEL, ident)
+
+    def step(self, *dt):
+        # Send pending commands to Remote Process:
+        self.cmd_pipe_local.send_bytes(self.command_buffer)
+        self.command_buffer.clear()
+
+        # Handle commands received back:
+        if self.cmd_pipe_local.poll():
+            data_back = self.cmd_pipe_local.recv_bytes()
+            print(data_back)
+
+    ######################
+    #   Process methods
+    ######################
+
     def _parse_raw_bytes(self, commands):
         while commands:
-            cmd, ident, x, y, mass = struct.unpack('5f', commands[0:20])
+            cmd, ident, x, y, w, h, mass = struct.unpack('7f', commands[0:28])
+
             if cmd == ADD:
-                body = ProcessRectangle(ident, x, y, 30, 30, mass)
+                body = ProcessRectangle(ident, x, y, w, h, mass)
                 if mass == 0:
                     self.static_bodies.add(body)
                 else:
@@ -114,42 +147,7 @@ class Space(Process):
                 self._process_items[ident].x = x
                 self._process_items[ident].y = y
 
-            commands = commands[20:]
-
-    @staticmethod
-    def _autopack(cmd, ident, x=0, y=0, mass=0):
-        return struct.pack('5f', cmd, ident, x, y, mass)
-
-    # @staticmethod
-    # def _autounpack_cmd(commands):
-    #     while commands:
-    #         cmd, length = commands[:8]
-    #         num_bytes = length * 4
-    #         args = struct.unpack(f'{length}f', commands[8:num_bytes])
-    #         print(cmd, args)
-
-    def create_box(self, x, y, width=0, height=0, mass=0):
-        ident = self.next_id
-        self.next_id += 1
-        self.command_buffer += self._autopack(ADD, ident, x, y, mass)
-
-        # Return created body:
-        body = Body(x, y, ident, self)
-        self._local_items[ident] = body
-        return body
-
-    def delete_item(self, ident):
-        self.command_buffer += self._autopack(DEL, ident)
-
-    def step(self, *dt):
-        # Send pending commands to Remote Process:
-        self.cmd_pipe_local.send_bytes(self.command_buffer)
-        self.command_buffer.clear()
-
-        # Handle commands received back:
-        if self.cmd_pipe_local.poll():
-            data_back = self.cmd_pipe_local.recv_bytes()
-            print(data_back)
+            commands = commands[28:]
 
     def run(self):
         while self.is_alive():
@@ -186,7 +184,7 @@ class Space(Process):
                     resx, resy = box_staticbox_response(body, static_body)
                     body.x += resx
                     body.y += resy
-                    self.command_buffer_out += self._autopack(UPD, body.ident, body.x, body.y)
+                    self.command_buffer_out += _autopack(UPD, body.ident, body.x, body.y)
 
     @staticmethod
     def _box_box_overlap(body_a, body_b):
