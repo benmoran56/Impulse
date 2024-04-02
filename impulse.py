@@ -1,8 +1,6 @@
 import dis as _dis
 import math as _math
 
-from functools import lru_cache as _lru_cache
-
 
 def _autoslots(cls):
     """Class decorator to automatically add `__slots__`."""
@@ -100,23 +98,6 @@ class Space:
         circle = Circle(x, y, radius, mass)
         self._add_body(circle)
         return circle
-
-    @_lru_cache()
-    def _degrees_to_vec(self, degrees):
-        radians = _math.radians(degrees + 90)
-        return round(-_math.cos(radians), 9), round(_math.sin(radians), 9)
-
-    @_lru_cache()
-    def _radians_to_vec(self, radians):
-        return round(-_math.cos(radians), 9), round(_math.sin(radians), 9)
-
-    @_lru_cache()
-    def _calc_angle(self, player_x, player_y, enemy_x, enemy_y):
-        return _math.atan2(enemy_y - player_y, player_x - enemy_x)
-
-    @_lru_cache()
-    def _convert_to_polar(self, radians, length):
-        return length * _math.cos(radians), length * _math.sin(radians)
 
     ##########################
     # Combined check/response
