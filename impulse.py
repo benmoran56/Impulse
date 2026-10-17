@@ -1,43 +1,104 @@
+from __future__ import annotations
+
 import math as _math
 
-from weakref import WeakSet as _WeakSet
-
+from weakref import WeakSet as _WeakSet, ref as _ref
+from typing import NamedTuple
 
 _BOX = 0
 _CIRCLE = 1
 
 
-class Box:
-    typeid = _BOX
+#: A single contact reported by :meth:`Space.step` (see ``Space.events``).
+#:
+#: ``a`` and ``b`` are the two bodies (the normal points from ``b`` toward
+#: ``a``), ``depth`` is the penetration, ``sensor`` is True when a non-solid
+#: body was involved and ``phase`` is one of ``"begin"``, ``"stay"`` or
+#: ``"end"``.
+#:
+#: Only *tracked* pairs are reported: sensors always report (so triggers are
+#: visible), while solid bodies must opt in with ``report = True``. Plain solid
+#: contacts are still resolved, they just do not produce events.
 
-    def __init__(self, x, y, width, height, mass=1):
-        self.x = x
-        self.y = y
+class Contact(NamedTuple):
+    a: Shape
+    b: Shape
+    nx: float
+    ny: float
+    depth: float
+    sensor: bool
+    phase: str
+
+
+class Shape:
+    """Shared state for every impulse body.
+
+    A shape knows its ``mass``, its ``type`` tag and how it takes part in
+    collisions; the concrete subclasses (:class:`Box`, :class:`Circle`) add the
+    geometry. ``aabb`` and ``center`` are derived from that geometry.
+
+    ``mass`` is either a positive number (a dynamic, movable body) or ``None``
+    (a static, immovable body). Static bodies are never integrated and are
+    resolved against dynamic ones; only their ``aabb`` matters.
+    """
+
+    #: Which detection function to use (``_BOX``/``_CIRCLE``).
+    typeid = None
+
+    def __init__(self, mass=1, *, sensor=False, type=None, report=False):
+        self.mass = mass
         self.velx = 0
         self.vely = 0
+        #: A sensor is never solid: it reports overlaps but is neither moved nor
+        #: moved by anything (its ``mass`` is therefore irrelevant).
+        self.sensor = sensor
+        #: Opaque, caller-owned tag (e.g. ``"wall"``, ``"player"``). Impulse
+        #: never interprets it; it is exposed on the bodies in ``Space.events``.
+        self.type = type
+        #: Opt in to contact reporting. Solid contacts involving this body are
+        #: only reported when True; sensors always report.
+        self.report = report
+
+    @property
+    def aabb(self) -> tuple[float, float, float, float]:
+        raise NotImplementedError
+
+    @property
+    def center(self):
+        """Center point of the bounding box as ``(x, y)``."""
+        left, bottom, right, top = self.aabb
+        return left + (right - left) / 2, bottom + (top - bottom) / 2
+
+
+class Box(Shape):
+    typeid = _BOX
+
+    def __init__(self, x, y, width, height, mass=1, *, sensor=False, type=None, report=False):
+        super().__init__(mass=mass, sensor=sensor, type=type, report=report)
+        self.x = x
+        self.y = y
         self.width = width
         self.height = height
-        self.mass = mass
+
+    @classmethod
+    def from_aabb(cls, aabb, mass=1, **kwargs):
+        """Build a box from an ``(left, bottom, right, top)`` rectangle."""
+        left, bottom, right, top = aabb
+        return cls(left, bottom, right - left, top - bottom, mass, **kwargs)
 
     @property
     def aabb(self):
         return self.x, self.y, self.x + self.width, self.y + self.height
 
-    @property
-    def center_position(self):
-        return self.x - self.width / 2, self.y - self.height / 2
 
-
-class Circle:
+class Circle(Shape):
     typeid = _CIRCLE
 
-    def __init__(self, x, y, radius, mass=1):
+    def __init__(self, x, y, radius, mass=1, *, sensor=False, type=None, report=False):
+        super().__init__(mass=mass, sensor=sensor, type=type, report=report)
         self.x = x
         self.y = y
-        self.velx = 0
-        self.vely = 0
         self.radius = radius
-        self.mass = mass
 
     @property
     def aabb(self):
@@ -56,10 +117,6 @@ class Circle:
     def xyr(self):
         return self.x, self.y, self.radius
 
-    @property
-    def center_position(self):
-        return self.x, self.y
-
 
 def _share(bodya, bodyb):
     """Split a penetration between two dynamic bodies by inverse mass."""
@@ -67,6 +124,100 @@ def _share(bodya, bodyb):
     inv_b = 1.0 / bodyb.mass
     total = inv_a + inv_b
     return inv_a / total, inv_b / total
+
+
+def _pair_key(bodya, bodyb):
+    """Order-independent identity key for a pair of bodies."""
+    a, b = id(bodya), id(bodyb)
+    return (a, b) if a <= b else (b, a)
+
+
+def _contact_circle_circle(bodya, bodyb):
+    """Penetration test for two circles (does not move anything).
+
+    Returns ``(nx, ny, depth)`` where the normal points from ``bodyb`` toward
+    ``bodya`` and ``depth`` is the overlap (>= 0), or ``None``.
+    """
+    dx = bodya.x - bodyb.x
+    dy = bodya.y - bodyb.y
+    rr = bodya.radius + bodyb.radius
+    d2 = dx * dx + dy * dy
+    if d2 > rr * rr:
+        return None
+    distance = d2 ** 0.5
+    if distance > 0:
+        nx = dx / distance
+        ny = dy / distance
+    else:
+        nx, ny = 1.0, 0.0
+    return nx, ny, rr - distance
+
+
+def _contact_circle_box(circle, box):
+    """Penetration test for a circle against a box (does not move anything).
+
+    Returns ``(nx, ny, depth)`` where the normal points from ``box`` toward
+    ``circle`` and ``depth`` is the overlap (>= 0), or ``None``.
+    """
+    cx, cy, radius = circle.xyr
+    l, b, r, t = box.aabb
+    px = max(l, min(r, cx))
+    py = max(b, min(t, cy))
+    dx = cx - px
+    dy = cy - py
+    d2 = dx * dx + dy * dy
+    if d2 > radius * radius:
+        return None
+    if d2 > 0:
+        distance = d2 ** 0.5
+        nx = dx / distance
+        ny = dy / distance
+        push = radius - distance
+    else:
+        # Degenerate: the circle center sits exactly on the closest point.
+        nx, ny, push = 1.0, 0.0, radius
+    return nx, ny, push
+
+
+def _contact_box_box(bodya, bodyb):
+    """Penetration test for two boxes (does not move anything).
+
+    Returns ``(nx, ny, depth)`` where the normal points from ``bodyb`` toward
+    ``bodya`` along the axis of least separation, or ``None``.
+    """
+    aleft, abottom, aright, atop = bodya.aabb
+    bleft, bbottom, bright, btop = bodyb.aabb
+    if not (bleft < aright and bright > aleft
+            and btop > abottom and bbottom < atop):
+        return None
+    x_overlap = min(aright, bright) - max(aleft, bleft)
+    y_overlap = min(atop, btop) - max(abottom, bbottom)
+    if x_overlap < y_overlap:
+        if aleft + aright >= bleft + bright:
+            return 1.0, 0.0, x_overlap
+        return -1.0, 0.0, x_overlap
+    if abottom + atop >= bbottom + btop:
+        return 0.0, 1.0, y_overlap
+    return 0.0, -1.0, y_overlap
+
+
+def _detect(bodya, bodyb):
+    """Shape-dispatched, non-mutating contact test.
+
+    Returns ``(nx, ny, depth)`` with the normal pointing from ``bodyb`` toward
+    ``bodya``, or ``None``. Used for reporting sensor overlaps.
+    """
+    if bodya.typeid == _CIRCLE:
+        if bodyb.typeid == _CIRCLE:
+            return _contact_circle_circle(bodya, bodyb)
+        return _contact_circle_box(bodya, bodyb)
+    if bodyb.typeid == _CIRCLE:
+        hit = _contact_circle_box(bodyb, bodya)
+        if hit is None:
+            return None
+        nx, ny, depth = hit
+        return -nx, -ny, depth
+    return _contact_box_box(bodya, bodyb)
 
 
 class SpatialHash:
@@ -79,6 +230,7 @@ class SpatialHash:
     def __init__(self, cell_size=64):
         self.cell_size = cell_size
         self.buckets = {}
+        self._hits = set()
         self.clear = self.buckets.clear
 
     def _hash(self, x, y):
@@ -88,265 +240,231 @@ class SpatialHash:
 
     def insert_bodies(self, bodies):
         """Insert one or more bodies into every cell their AABB overlaps."""
+        buckets = self.buckets
         for body in bodies:
             left, bottom, right, top = body.aabb
             (i0, j0) = self._hash(left, bottom)
             (i1, j1) = self._hash(right, top)
             for i in range(i0, i1 + 1):
                 for j in range(j0, j1 + 1):
-                    self.buckets.setdefault((i, j), _WeakSet()).add(body)
+                    key = (i, j)
+                    bucket = buckets.get(key)
+                    if bucket is None:
+                        bucket = _WeakSet()
+                        buckets[key] = bucket
+                    bucket.add(body)
 
     def remove_body(self, body):
-        """Remove a body from the cells its AABB overlaps."""
+        """Remove a body from the cells its AABB overlaps.
+
+        Best-effort: it uses the body's *current* AABB, so callers that have
+        moved a body should ``rebuild()`` afterward. Missing cells and bodies
+        that were already collected are ignored (the weak buckets also drop
+        any dead bodies on their own).
+        """
         left, bottom, right, top = body.aabb
         (i0, j0) = self._hash(left, bottom)
         (i1, j1) = self._hash(right, top)
+        buckets = self.buckets
         for i in range(i0, i1 + 1):
             for j in range(j0, j1 + 1):
-                self.buckets.get((i, j)).remove(body)
+                bucket = buckets.get((i, j))
+                if bucket is None:
+                    continue
+                bucket.discard(body)
+                if not bucket:
+                    del buckets[(i, j)]
 
-    def get_hits(self, aabb):
-        """Return the bodies whose AABB overlaps ``aabb`` (a set)."""
+    def _fill(self, out, aabb):
         aleft, abottom, aright, atop = aabb
         (i0, j0) = self._hash(aleft, abottom)
         (i1, j1) = self._hash(aright, atop)
-
-        hits = set()
+        buckets = self.buckets
         for i in range(i0, i1 + 1):
             for j in range(j0, j1 + 1):
-                for body in self.buckets.get((i, j), ()):
+                bucket = buckets.get((i, j), ())
+                for body in bucket:
                     bleft, bbottom, bright, btop = body.aabb
                     if (bleft < aright and bright > aleft
                             and btop > abottom and bbottom < atop):
-                        hits.add(body)
+                        out.add(body)
+
+    def query_aabb(self, aabb):
+        """Return the bodies whose AABB overlaps ``aabb`` (a set)."""
+        hits = set()
+        self._fill(hits, aabb)
+        return hits
+
+    def _query_reuse(self, aabb):
+        hits = self._hits
+        hits.clear()
+        self._fill(hits, aabb)
         return hits
 
 
 class Space:
-    def __init__(self, gravity=0, drag=0, cell_size=64):
+    def __init__(self, gravity=0, drag=0, cell_size=64, weak=False):
         self.gravity = gravity
-        self.terminal = -gravity * 8
+        # Only clamp vertical velocity when gravity is pulling down; with no
+        # gravity the clamp would forbid downward motion entirely.
+        self.terminal = -_math.inf if gravity == 0 else -gravity * 8
         self.drag = drag
 
-        self.bodies = set()
-        self.static_bodies = set()
+        # ``weak=True`` keeps no strong references to bodies, so a body dropped
+        # elsewhere (e.g. an ECS removing an entity/component) silently leaves
+        # the simulation. The default keeps bodies alive for standalone use,
+        # where the caller may not hold a reference of its own.
+        self._weak = weak
+        registrar = _WeakSet if weak else set
+        self.bodies = registrar()
+        self.static_bodies = registrar()
+        self.sensors = registrar()
+
+        # Contact reporting. ``events`` is rebuilt by every ``step`` with the
+        # tracked contacts (sensors and any Body with ``report = True``; see
+        # ``Contact``); ``_touching`` remembers the previous step's tracked
+        # pairs so enter/exit edges can be derived.
+        self.events = []
+        self._touching = {}
 
         # Broadphase. Static bodies never move, so they are bucketed once;
-        # dynamic bodies are re-bucketed every step.
+        # dynamic bodies are re-bucketed every step. Sensors are non-solid
+        # bodies: ``query_aabb`` finds them, but ``step`` never resolves them.
         self.cell_size = cell_size
         self._static_hash = SpatialHash(cell_size)
+        self._sensor_hash = SpatialHash(cell_size)
         self._dynamic_hash = SpatialHash(cell_size)
 
         # Dynamic-vs-static dispatch (moves only the first body).
         self._static_funcs = {
-            (_BOX, _BOX): self._box_static_box,
-            (_BOX, _CIRCLE): self._box_static_circle,
-            (_CIRCLE, _BOX): self._circle_static_box,
-            (_CIRCLE, _CIRCLE): self._circle_static_circle,
+            (_BOX, _BOX): self._resolve_static,
+            (_BOX, _CIRCLE): self._resolve_static,
+            (_CIRCLE, _BOX): self._resolve_static,
+            (_CIRCLE, _CIRCLE): self._resolve_static,
         }
 
-    def _add_body(self, body):
-        if not body.mass:
-            self.static_bodies.add(body)
-            self._static_hash.insert_bodies((body,))
-        else:
-            self.bodies.add(body)
+    def add(self, *bodies):
+        """Add bodies, classifying each as a sensor, static body or dynamic.
+
+        A sensor is never solid; otherwise a ``mass`` of ``None`` makes the
+        body static and a numeric one makes it dynamic. Bulk use, e.g. from an
+        ECS query, is ``space.add(*bodies)``.
+        """
+        for body in bodies:
+            if body.sensor:
+                self.sensors.add(body)
+                self._sensor_hash.insert_bodies((body,))
+            elif body.mass is None:
+                self.static_bodies.add(body)
+                self._static_hash.insert_bodies((body,))
+            else:
+                self.bodies.add(body)
+
+    def remove(self, *bodies):
+        """Remove bodies from the registries and the broadphase."""
+        if not bodies:
+            return
+        touching = self._touching
+        if touching:
+            bids = {id(body) for body in bodies}
+            self._touching = {k: v for k, v in touching.items()
+                              if k[0] not in bids and k[1] not in bids}
+        for body in bodies:
+            if body.sensor:
+                self.sensors.discard(body)
+                self._sensor_hash.remove_body(body)
+            elif body.mass is None:
+                self.static_bodies.discard(body)
+                self._static_hash.remove_body(body)
+            else:
+                self.bodies.discard(body)
+
+    def clear(self):
+        """Remove every body and empty the broadphase hashes."""
+        self.bodies.clear()
+        self.static_bodies.clear()
+        self.sensors.clear()
+        self._static_hash.clear()
+        self._sensor_hash.clear()
+        self._dynamic_hash.clear()
+        self._touching.clear()
+        self.events.clear()
+
+    def query_aabb(self, aabb, dynamic=False):
+        """Broadphase query: the bodies whose AABB overlaps ``aabb``.
+
+        This is the spatial query that pairs with ``Space.events``: events
+        report *contacts*, a query reports everything *near* a region whether
+        it touches or not. By default, only static and sensor bodies are
+        searched; pass ``dynamic=True`` to also include the moving bodies (as
+        of the last ``step``).
+
+        The result is a broadphase candidate set -- an AABB overlap test, not a
+        verified contact -- so callers that need precision should re-test the
+        shapes (or read ``Space.events``).
+        """
+        hits = self._static_hash.query_aabb(aabb)
+        hits |= self._sensor_hash.query_aabb(aabb)
+        if dynamic:
+            hits |= self._dynamic_hash.query_aabb(aabb)
+        return hits
 
     def rebuild(self):
-        """Re-index static bodies after moving them by hand."""
+        """Re-index static and sensor bodies after moving them by hand."""
         self._static_hash.clear()
         self._static_hash.insert_bodies(self.static_bodies)
-
-    def create_box(self, x, y, width, height, mass=1):
-        box = Box(x, y, width, height, mass)
-        self._add_body(box)
-        return box
-
-    def create_circle(self, x, y, radius, mass=1):
-        circle = Circle(x, y, radius, mass)
-        self._add_body(circle)
-        return circle
+        self._sensor_hash.clear()
+        self._sensor_hash.insert_bodies(self.sensors)
 
     ##########################
     # Combined check/response
     ##########################
+    #
+    # Each returns a ``(a, b, nx, ny, depth)`` tuple describing the contact
+    # (normal points from ``b`` toward ``a``) after applying the correction, or
+    # ``None`` when the pair does not overlap. ``step`` turns the tuple into a
+    # ``Contact`` event.
 
     @staticmethod
-    def _circle_static_circle(circlea, circleb):
-        # Check:
-        x1, y1, r1 = circlea.xyr
-        x2, y2, r2 = circleb.xyr
-        if not (x2 - x1) ** 2 + (y1 - y2) ** 2 <= (r1 + r2) ** 2:
-            return False
-        # Response:
-        distance = ((circlea.x - circleb.x) ** 2 + (circlea.y - circleb.y) ** 2) ** 0.5
-        overlap = circlea.radius + circleb.radius - distance
-        radians = _math.atan2(circleb.y - circlea.y, circlea.x - circleb.x)
-
-        circlea.x += _math.cos(radians) * overlap
-        circlea.y += -_math.sin(radians) * overlap
-        return True
+    def _resolve_static(a, b):
+        hit = _detect(a, b)
+        if hit is None:
+            return None
+        nx, ny, depth = hit
+        a.x += nx * depth
+        a.y += ny * depth
+        return a, b, nx, ny, depth
 
     @staticmethod
-    def _circle_static_box(circle, box):
-        cx, cy, radius = circle.xyr
-        l, b, r, t = box.aabb
-
-        # Closest point on the Rect:
-        px = max(l, min(r, cx))
-        py = max(b, min(t, cy))
-
-        distance = _math.dist((cx, cy), (px, py))
-
-        if distance <= radius:
-            depth = distance - radius
-            radians = _math.atan2(py - cy, cx - px)
-            circle.x = cx + depth * -_math.cos(radians)
-            circle.y = cy + depth * _math.sin(radians)
-            return True
-
-        return False
-
-    @staticmethod
-    def _box_static_box(box, staticbox):
-        aleft, atop, aright, abottom = box.aabb
-        bleft, btop, bright, bbottom = staticbox.aabb
-        if not bleft < aright and bright > aleft and btop < abottom and bbottom > atop:
-            return False
-
-        left = (aleft - bright, "left")
-        top = (btop - abottom, "top")
-        right = (-(aright - bleft), "right")
-        bottom = (-(bbottom - atop), "bottom")
-        overlap, side = max(left, bottom, right, top)
-
-        if side == "top":
-            box.y += overlap
-        if side == "bottom":
-            box.y -= overlap
-        if side == "left":
-            box.x -= overlap
-        if side == "right":
-            box.y += overlap
-
-        return True
-
-    @staticmethod
-    def _box_static_circle(box, circle):
-        # Mirror of ``_circle_static_box`` that moves the (dynamic) box instead
-        # of the circle. Box vs circle was previously unsupported.
-        cx, cy, radius = circle.xyr
-        l, b, r, t = box.aabb
-
-        px = max(l, min(r, cx))
-        py = max(b, min(t, cy))
-
-        dx = cx - px
-        dy = cy - py
-        d2 = dx * dx + dy * dy
-        if d2 > radius * radius:
-            return False
-
-        distance = d2 ** 0.5
-        depth = distance - radius          # <= 0
-        if distance > 0:
-            nx = dx / distance
-            ny = dy / distance
-        else:
-            nx, ny = 1.0, 0.0
-
-        # ``depth`` is negative, so this pushes the box away from the circle.
-        box.x += depth * nx
-        box.y += depth * ny
-        return True
-
-    @staticmethod
-    def _circle_circle(bodya, bodyb):
-        dx = bodya.x - bodyb.x
-        dy = bodya.y - bodyb.y
-        rr = bodya.radius + bodyb.radius
-        d2 = dx * dx + dy * dy
-        if d2 > rr * rr:
-            return False
-
-        distance = d2 ** 0.5
-        overlap = rr - distance
-        if distance > 0:
-            nx = dx / distance
-            ny = dy / distance
-        else:
-            nx, ny = 1.0, 0.0
-
-        share_a, share_b = _share(bodya, bodyb)
-        bodya.x += nx * overlap * share_a
-        bodya.y += ny * overlap * share_a
-        bodyb.x -= nx * overlap * share_b
-        bodyb.y -= ny * overlap * share_b
-        return True
-
-    @staticmethod
-    def _circle_box(circle, box):
-        cx, cy, radius = circle.xyr
-        l, b, r, t = box.aabb
-
-        px = max(l, min(r, cx))
-        py = max(b, min(t, cy))
-
-        dx = cx - px
-        dy = cy - py
-        d2 = dx * dx + dy * dy
-        if d2 > radius * radius:
-            return False
-
-        distance = d2 ** 0.5
-        push = radius - distance            # >= 0
-        if distance > 0:
-            nx = dx / distance
-            ny = dy / distance
-        else:
-            nx, ny, push = 1.0, 0.0, radius
-
-        share_c, share_b = _share(circle, box)
-        circle.x += nx * push * share_c
-        circle.y += ny * push * share_c
-        box.x -= nx * push * share_b
-        box.y -= ny * push * share_b
-        return True
-
-    @staticmethod
-    def _box_box(bodya, bodyb):
-        aleft, abottom, aright, atop = bodya.aabb
-        bleft, bbottom, bright, btop = bodyb.aabb
-        if not (bleft < aright and bright > aleft
-                and btop > abottom and bbottom < atop):
-            return False
-
-        x_overlap = min(aright, bright) - max(aleft, bleft)
-        y_overlap = min(atop, btop) - max(abottom, bbottom)
-
-        share_a, share_b = _share(bodya, bodyb)
-        if x_overlap < y_overlap:
-            if aleft + aright >= bleft + bright:
-                bodya.x += x_overlap * share_a
-                bodyb.x -= x_overlap * share_b
-            else:
-                bodya.x -= x_overlap * share_a
-                bodyb.x += x_overlap * share_b
-        else:
-            if abottom + atop >= bbottom + btop:
-                bodya.y += y_overlap * share_a
-                bodyb.y -= y_overlap * share_b
-            else:
-                bodya.y -= y_overlap * share_a
-                bodyb.y += y_overlap * share_b
-        return True
+    def _resolve_dynamic(a, b):
+        hit = _detect(a, b)
+        if hit is None:
+            return None
+        nx, ny, overlap = hit
+        share_a, share_b = _share(a, b)
+        a.x += nx * overlap * share_a
+        a.y += ny * overlap * share_a
+        b.x -= nx * overlap * share_b
+        b.y -= ny * overlap * share_b
+        return a, b, nx, ny, overlap
 
     ##########################
     #   Simulation steps
     ##########################
 
     def step(self, *_):
-        """Perform one step through the simulation"""
+        """Advance the simulation one step and record the tracked contacts.
+
+        Afterward ``self.events`` holds one :data:`Contact` per *tracked* pair
+        that is touching (``phase`` of ``"begin"`` the first step it touches,
+        then ``"stay"``) plus one per tracked pair that stopped touching since
+        the previous step (``phase == "end"``, carrying the last known
+        normal/depth).
+
+        A pair is tracked when either body is a sensor (``sensor = True``) or
+        has opted in with ``report = True``. Plain solid contacts are resolved
+        but never reported, so a space full of walls stays quiet.
+        """
 
         gravity = self.gravity
         terminal = self.terminal
@@ -367,32 +485,61 @@ class Space:
         dynamic_hash.insert_bodies(self.bodies)
 
         static_funcs = self._static_funcs
-        get_static_hits = self._static_hash.get_hits
-        get_dynamic_hits = dynamic_hash.get_hits
-        circle_circle = self._circle_circle
-        circle_box = self._circle_box
-        box_box = self._box_box
+        query_static = self._static_hash._query_reuse
+        query_dynamic = dynamic_hash._query_reuse
+        query_sensor = self._sensor_hash._query_reuse
+        resolve_dynamic = self._resolve_dynamic
 
-        # Next, handle collision response
+        weak = self._weak
+        previous = self._touching
+        touching = {}
+        events = []
+
+        def record(contact, sensor):
+            a, b, nx, ny, depth = contact
+            key = _pair_key(a, b)
+            events.append(Contact(a, b, nx, ny, depth, sensor, "stay" if key in previous else "begin"))
+            if weak:
+                touching[key] = (_ref(a), _ref(b), nx, ny, depth, sensor)
+            else:
+                touching[key] = (a, b, nx, ny, depth, sensor)
+
+        # Next, handle collision response. Solid contacts are only reported
+        # when a body opts in via ``report`` (sensors always report, below).
         for body in self.bodies:
             body_type = body.typeid
             aabb = body.aabb
+            body_reports = body.report
 
-            for static_body in get_static_hits(aabb):
-                static_funcs[(body_type, static_body.typeid)](body, static_body)
+            for static_body in query_static(aabb):
+                contact = static_funcs[(body_type, static_body.typeid)](body, static_body)
+                if contact is not None and (body_reports or static_body.report):
+                    record(contact, False)
 
             # Dynamic-vs-dynamic, resolved once per unordered pair.
-            for other in get_dynamic_hits(aabb):
+            for other in query_dynamic(aabb):
                 if other is body or id(body) >= id(other):
                     continue
+                contact = resolve_dynamic(body, other)
+                if contact is not None and (body_reports or other.report):
+                    record(contact, False)
 
-                other_type = other.typeid
-                if body_type == _CIRCLE:
-                    if other_type == _CIRCLE:
-                        circle_circle(body, other)
-                    else:
-                        circle_box(body, other)
-                elif other_type == _CIRCLE:
-                    circle_box(other, body)
-                else:
-                    box_box(body, other)
+            # Non-solid sensors only report; they never move anything.
+            for sensor in query_sensor(aabb):
+                hit = _detect(body, sensor)
+                if hit is not None:
+                    record((body, sensor) + hit, True)
+
+        # Pairs that were touching last step but are not anymore.
+        for key, info in previous.items():
+            if key in touching:
+                continue
+            a, b, nx, ny, depth, sensor = info
+            if weak:
+                a, b = a(), b()
+                if a is None or b is None:
+                    continue
+            events.append(Contact(a, b, nx, ny, depth, sensor, "end"))
+
+        self._touching = touching
+        self.events = events
