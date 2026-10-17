@@ -21,8 +21,8 @@ _CIRCLE = 1
 #: contacts are still resolved, they just do not produce events.
 
 class Contact(NamedTuple):
-    a: Shape
-    b: Shape
+    a: Body
+    b: Body
     nx: float
     ny: float
     depth: float
@@ -30,7 +30,7 @@ class Contact(NamedTuple):
     phase: str
 
 
-class Shape:
+class Body:
     """Shared state for every impulse body.
 
     A shape knows its ``mass``, its ``type`` tag and how it takes part in
@@ -70,7 +70,7 @@ class Shape:
         return left + (right - left) / 2, bottom + (top - bottom) / 2
 
 
-class Box(Shape):
+class Box(Body):
     typeid = _BOX
 
     def __init__(self, x, y, width, height, mass=1, *, sensor=False, type=None, report=False):
@@ -91,7 +91,7 @@ class Box(Shape):
         return self.x, self.y, self.x + self.width, self.y + self.height
 
 
-class Circle(Shape):
+class Circle(Body):
     typeid = _CIRCLE
 
     def __init__(self, x, y, radius, mass=1, *, sensor=False, type=None, report=False):
@@ -303,22 +303,19 @@ class SpatialHash:
 
 
 class Space:
-    def __init__(self, gravity=0, drag=0, cell_size=64, weak=False):
+    def __init__(self, gravity=0, drag=0, cell_size=64):
         self.gravity = gravity
         # Only clamp vertical velocity when gravity is pulling down; with no
         # gravity the clamp would forbid downward motion entirely.
         self.terminal = -_math.inf if gravity == 0 else -gravity * 8
         self.drag = drag
 
-        # ``weak=True`` keeps no strong references to bodies, so a body dropped
-        # elsewhere (e.g. an ECS removing an entity/component) silently leaves
-        # the simulation. The default keeps bodies alive for standalone use,
-        # where the caller may not hold a reference of its own.
-        self._weak = weak
-        registrar = _WeakSet if weak else set
-        self.bodies = registrar()
-        self.static_bodies = registrar()
-        self.sensors = registrar()
+        # Space holds only weak references to bodies; when external references
+        # are lost, bodies are automatically removed from the simulation.
+        self._weak = True
+        self.bodies = _WeakSet()
+        self.static_bodies = _WeakSet()
+        self.sensors = _WeakSet()
 
         # Contact reporting. ``events`` is rebuilt by every ``step`` with the
         # tracked contacts (sensors and any Body with ``report = True``; see
@@ -499,10 +496,7 @@ class Space:
             a, b, nx, ny, depth = contact
             key = _pair_key(a, b)
             events.append(Contact(a, b, nx, ny, depth, sensor, "stay" if key in previous else "begin"))
-            if weak:
-                touching[key] = (_ref(a), _ref(b), nx, ny, depth, sensor)
-            else:
-                touching[key] = (a, b, nx, ny, depth, sensor)
+            touching[key] = (_ref(a), _ref(b), nx, ny, depth, sensor)
 
         # Next, handle collision response. Solid contacts are only reported
         # when a body opts in via ``report`` (sensors always report, below).
@@ -535,10 +529,9 @@ class Space:
             if key in touching:
                 continue
             a, b, nx, ny, depth, sensor = info
-            if weak:
-                a, b = a(), b()
-                if a is None or b is None:
-                    continue
+            a, b = a(), b()
+            if a is None or b is None:
+                continue
             events.append(Contact(a, b, nx, ny, depth, sensor, "end"))
 
         self._touching = touching
