@@ -17,8 +17,9 @@ _CIRCLE = 1
 #: ``"end"``.
 #:
 #: Only *tracked* pairs are reported: sensors always report (so triggers are
-#: visible), while solid bodies must opt in with ``report = True``. Plain solid
-#: contacts are still resolved, they just do not produce events.
+#: visible), as do a body's ``trigger`` zone and any pair a solid body opts into
+#: with ``report = True``. Plain solid contacts are still resolved, they just do
+#: not produce events.
 
 class Contact(NamedTuple):
     a: Body
@@ -45,19 +46,29 @@ class Body:
     #: Which detection function to use (``_BOX``/``_CIRCLE``).
     typeid = None
 
-    def __init__(self, mass=1, *, sensor=False, type=None, report=False):
+    def __init__(self, mass=1, *, sensor=False, type=None, tag=None, report=False, trigger=0):
         self.mass = mass
         self.velx = 0
         self.vely = 0
         #: A sensor is never solid: it reports overlaps but is neither moved nor
         #: moved by anything (its ``mass`` is therefore irrelevant).
         self.sensor = sensor
-        #: Opaque, caller-owned tag (e.g. ``"wall"``, ``"player"``). Impulse
+        #: Opaque, caller-owned name (e.g. ``"wall"``, ``"npc"``). Impulse
         #: never interprets it; it is exposed on the bodies in ``Space.events``.
         self.type = type
+        #: Opaque, optional caller-owned id (e.g. an entity number). Impulse
+        #: never interprets it; it is exposed on the bodies in ``Space.events``.
+        self.tag = tag
         #: Opt in to contact reporting. Solid contacts involving this body are
         #: only reported when True; sensors always report.
         self.report = report
+        #: Extra distance beyond this body's own shape, forming a non-solid
+        #: proximity zone: any *dynamic* body whose shape comes within
+        #: ``trigger`` of this one is reported as a sensor contact each
+        #: ``step``. The zone is derived from the body's live position, so it
+        #: needs no separate object and dies with the body. Meaningful only for
+        #: dynamic bodies; a static body's zone is simply a larger sensor.
+        self.trigger = trigger
 
     @property
     def aabb(self) -> tuple[float, float, float, float]:
@@ -69,12 +80,15 @@ class Body:
         left, bottom, right, top = self.aabb
         return left + (right - left) / 2, bottom + (top - bottom) / 2
 
+    def __repr__(self) -> str:
+        return f"{self.__class__.__name__}(mass={self.mass}, type={self.type})"
+
 
 class Box(Body):
     typeid = _BOX
 
-    def __init__(self, x, y, width, height, mass=1, *, sensor=False, type=None, report=False):
-        super().__init__(mass=mass, sensor=sensor, type=type, report=report)
+    def __init__(self, x, y, width, height, mass=1, *, sensor=False, type=None, tag=None, report=False, trigger=0):
+        super().__init__(mass=mass, sensor=sensor, type=type, tag=tag, report=report, trigger=trigger)
         self.x = x
         self.y = y
         self.width = width
@@ -94,8 +108,8 @@ class Box(Body):
 class Circle(Body):
     typeid = _CIRCLE
 
-    def __init__(self, x, y, radius, mass=1, *, sensor=False, type=None, report=False):
-        super().__init__(mass=mass, sensor=sensor, type=type, report=report)
+    def __init__(self, x, y, radius, mass=1, *, sensor=False, type=None, tag=None, report=False, trigger=0):
+        super().__init__(mass=mass, sensor=sensor, type=type, tag=tag, report=report, trigger=trigger)
         self.x = x
         self.y = y
         self.radius = radius
@@ -218,6 +232,42 @@ def _detect(bodya, bodyb):
         nx, ny, depth = hit
         return -nx, -ny, depth
     return _contact_box_box(bodya, bodyb)
+
+
+def _grow(aabb, distance):
+    """Expand an AABB uniformly by ``distance`` on every side."""
+    left, bottom, right, top = aabb
+    return left - distance, bottom - distance, right + distance, top + distance
+
+
+# Scratch shapes reused when testing a body's zone (its shape grown by
+# ``trigger``), so reporting a zone never allocates. Only the attributes
+# ``_detect`` reads for the shape's own ``typeid`` are ever set.
+_zone_circle = Circle(0, 0, 0, mass=None)
+_zone_box = Box(0, 0, 0, 0, mass=None)
+
+
+def _detect_zone(body, other, trigger):
+    """Contact test for ``body``'s zone (its shape grown by ``trigger``).
+
+    The zone is ``body``'s own shape extended by ``trigger`` on every side: a
+    circle grows a larger circle, a box a larger box. Returns ``(nx, ny,
+    depth)`` with the normal pointing from ``other`` toward the zone, or
+    ``None`` when they do not overlap.
+    """
+    if body.typeid == _CIRCLE:
+        zone = _zone_circle
+        zone.x = body.x
+        zone.y = body.y
+        zone.radius = body.radius + trigger
+    else:
+        zone = _zone_box
+        left, bottom, right, top = body.aabb
+        zone.x = left - trigger
+        zone.y = bottom - trigger
+        zone.width = right - left + 2 * trigger
+        zone.height = top - bottom + 2 * trigger
+    return _detect(zone, other)
 
 
 class SpatialHash:
@@ -458,9 +508,10 @@ class Space:
         the previous step (``phase == "end"``, carrying the last known
         normal/depth).
 
-        A pair is tracked when either body is a sensor (``sensor = True``) or
-        has opted in with ``report = True``. Plain solid contacts are resolved
-        but never reported, so a space full of walls stays quiet.
+        A pair is tracked when either body is a sensor (``sensor = True``), has
+        opted in with ``report = True``, or one of them carries a ``trigger``
+        zone. Plain solid contacts are resolved but never reported, so a space
+        full of walls stays quiet.
         """
 
         gravity = self.gravity
@@ -492,9 +543,13 @@ class Space:
         touching = {}
         events = []
 
-        def record(contact, sensor):
+        def record(contact, sensor, zone=False):
             a, b, nx, ny, depth = contact
             key = _pair_key(a, b)
+            if zone:
+                # Zone edges are tracked apart from solid contacts between the
+                # same pair, so one cannot mask the other's "end".
+                key = (*key, True)
             events.append(Contact(a, b, nx, ny, depth, sensor, "stay" if key in previous else "begin"))
             touching[key] = (_ref(a), _ref(b), nx, ny, depth, sensor)
 
@@ -523,6 +578,23 @@ class Space:
                 hit = _detect(body, sensor)
                 if hit is not None:
                     record((body, sensor) + hit, True)
+
+            # A proximity zone reports overlaps with other dynamic bodies; it
+            # is never solid, so nothing here is resolved. ``query_dynamic`` is
+            # safe to reuse: the resolution loop above already consumed it.
+            #
+            # Two zoned bodies overlapping would each report the pair, so only
+            # the lower-id'd one does -- one relationship, one event, and the
+            # begin/stay/end edges stay symmetric.
+            trigger = body.trigger
+            if trigger:
+                body_id = id(body)
+                for other in query_dynamic(_grow(aabb, trigger)):
+                    if other is body or (other.trigger and id(other) < body_id):
+                        continue
+                    hit = _detect_zone(body, other, trigger)
+                    if hit is not None:
+                        record((body, other) + hit, True, zone=True)
 
         # Pairs that were touching last step but are not anymore.
         for key, info in previous.items():
