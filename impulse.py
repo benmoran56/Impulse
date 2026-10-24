@@ -95,10 +95,10 @@ class Box(Body):
         self.height = height
 
     @classmethod
-    def from_aabb(cls, aabb, mass=1, **kwargs):
-        """Build a box from an ``(left, bottom, right, top)`` rectangle."""
-        left, bottom, right, top = aabb
-        return cls(left, bottom, right - left, top - bottom, mass, **kwargs)
+    def from_aabb(cls, aabb, mass=1, *, sensor=False, type=None, tag=None, report=False, trigger=0):
+        """Build a box from axis-aligned bounding box values."""
+        l, b, r, t = aabb
+        return cls(l, b, r - l, t - b, mass, sensor=sensor, type=type, tag=tag, report=report, trigger=trigger)
 
     @property
     def aabb(self):
