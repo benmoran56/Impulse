@@ -18,7 +18,7 @@ control is available to provide some adjustments to how things feel.
 
 Collision types and contacts
 ============================
-Every body may carry a free-form ``type`` name (e.g. ``"wall"``, ``"player"``,
+Every body may carry a free-form ``type`` attribute (e.g. ``"wall"``, ``"player"``,
 ``"trigger"``) and an optional ``tag`` id (e.g. an entity id). Impulse doesn't
 use these fields internall; they are simply carried on the contacts it reports,
 so a caller can tell *what* collided with *what* and map the pair straight back

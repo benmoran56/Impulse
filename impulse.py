@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math as _math
 
+from math import floor as _floor
 from weakref import WeakSet as _WeakSet, ref as _ref
 from typing import NamedTuple
 
@@ -41,8 +42,12 @@ class Body:
     ``mass`` is either a positive number (a dynamic, movable body) or ``None``
     (a static, immovable body). Static bodies are never integrated and are
     resolved against dynamic ones; only their ``aabb`` matters.
+
+    Bodies use ``__slots__``: keep any extra per-body state in the caller's own
+    structures (or in ``tag``), not as ad-hoc attributes.
     """
 
+    __slots__ = ('mass', 'velx', 'vely', 'sensor', 'type', 'tag', 'report', 'trigger', '__weakref__')
     #: Which detection function to use (``_BOX``/``_CIRCLE``).
     typeid = None
 
@@ -85,6 +90,7 @@ class Body:
 
 
 class Box(Body):
+    __slots__ = ('x', 'y', 'width', 'height')
     typeid = _BOX
 
     def __init__(self, x, y, width, height, mass=1, *, sensor=False, type=None, tag=None, report=False, trigger=0):
@@ -106,6 +112,7 @@ class Box(Body):
 
 
 class Circle(Body):
+    __slots__ = ('x', 'y', 'radius')
     typeid = _CIRCLE
 
     def __init__(self, x, y, radius, mass=1, *, sensor=False, type=None, tag=None, report=False, trigger=0):
@@ -119,18 +126,6 @@ class Circle(Body):
         r = self.radius
         return self.x - r, self.y - r, self.x + r, self.y + r
 
-    @property
-    def width(self):
-        return self.radius * 2
-
-    @property
-    def height(self):
-        return self.radius * 2
-
-    @property
-    def xyr(self):
-        return self.x, self.y, self.radius
-
 
 def _share(bodya, bodyb):
     """Split a penetration between two dynamic bodies by inverse mass."""
@@ -138,12 +133,6 @@ def _share(bodya, bodyb):
     inv_b = 1.0 / bodyb.mass
     total = inv_a + inv_b
     return inv_a / total, inv_b / total
-
-
-def _pair_key(bodya, bodyb):
-    """Order-independent identity key for a pair of bodies."""
-    a, b = id(bodya), id(bodyb)
-    return (a, b) if a <= b else (b, a)
 
 
 def _contact_circle_circle(bodya, bodyb):
@@ -158,7 +147,7 @@ def _contact_circle_circle(bodya, bodyb):
     d2 = dx * dx + dy * dy
     if d2 > rr * rr:
         return None
-    distance = d2 ** 0.5
+    distance = _math.sqrt(d2)
     if distance > 0:
         nx = dx / distance
         ny = dy / distance
@@ -173,17 +162,22 @@ def _contact_circle_box(circle, box):
     Returns ``(nx, ny, depth)`` where the normal points from ``box`` toward
     ``circle`` and ``depth`` is the overlap (>= 0), or ``None``.
     """
-    cx, cy, radius = circle.xyr
-    l, b, r, t = box.aabb
-    px = max(l, min(r, cx))
-    py = max(b, min(t, cy))
+    cx = circle.x
+    cy = circle.y
+    radius = circle.radius
+    l = box.x
+    b = box.y
+    r = l + box.width
+    t = b + box.height
+    px = l if cx < l else (r if cx > r else cx)
+    py = b if cy < b else (t if cy > t else cy)
     dx = cx - px
     dy = cy - py
     d2 = dx * dx + dy * dy
     if d2 > radius * radius:
         return None
     if d2 > 0:
-        distance = d2 ** 0.5
+        distance = _math.sqrt(d2)
         nx = dx / distance
         ny = dy / distance
         push = radius - distance
@@ -199,13 +193,19 @@ def _contact_box_box(bodya, bodyb):
     Returns ``(nx, ny, depth)`` where the normal points from ``bodyb`` toward
     ``bodya`` along the axis of least separation, or ``None``.
     """
-    aleft, abottom, aright, atop = bodya.aabb
-    bleft, bbottom, bright, btop = bodyb.aabb
+    aleft = bodya.x
+    abottom = bodya.y
+    aright = aleft + bodya.width
+    atop = abottom + bodya.height
+    bleft = bodyb.x
+    bbottom = bodyb.y
+    bright = bleft + bodyb.width
+    btop = bbottom + bodyb.height
     if not (bleft < aright and bright > aleft
             and btop > abottom and bbottom < atop):
         return None
-    x_overlap = min(aright, bright) - max(aleft, bleft)
-    y_overlap = min(atop, btop) - max(abottom, bbottom)
+    x_overlap = (aright if aright < bright else bright) - (aleft if aleft > bleft else bleft)
+    y_overlap = (atop if atop < btop else btop) - (abottom if abottom > bbottom else bbottom)
     if x_overlap < y_overlap:
         if aleft + aright >= bleft + bright:
             return 1.0, 0.0, x_overlap
@@ -273,8 +273,14 @@ def _detect_zone(body, other, trigger):
 class SpatialHash:
     """Uniform-grid broadphase spatial hash.
 
-    Every body is bucketed into each grid cell its AABB overlaps, so a query
-    only has to test bodies in the nearby cells. Buckets use ``WeakSet``.
+    Every body is bucketed into each grid cell its AABB overlaps. A bucket maps
+    a body id to ``(ref, left, bottom, right, top)``: the AABB is cached at
+    insertion, so a query filters candidates with plain float comparisons and
+    only follows the reference for actual hits.
+
+    Buckets hold weak references, so a body that loses its last strong
+    reference disappears from the broadphase: ``Space`` never keeps a body
+    alive.
     """
 
     def __init__(self, cell_size=64):
@@ -286,69 +292,104 @@ class SpatialHash:
     def _hash(self, x, y):
         """Normalize a point to a cell coordinate."""
         size = self.cell_size
-        return _math.floor(x / size), _math.floor(y / size)
+        return _floor(x / size), _floor(y / size)
+
+    def _cells(self, aabb):
+        """Return the ``(i0, j0, i1, j1)`` cell range covered by ``aabb``."""
+        left, bottom, right, top = aabb
+        size = self.cell_size
+        return _floor(left / size), _floor(bottom / size), _floor(right / size), _floor(top / size)
+
+    def insert(self, body, aabb=None):
+        """Insert one body into every cell its AABB overlaps."""
+        if aabb is None:
+            aabb = body.aabb
+        left, bottom, right, top = aabb
+        size = self.cell_size
+        i0 = _floor(left / size)
+        j0 = _floor(bottom / size)
+        i1 = _floor(right / size)
+        j1 = _floor(top / size)
+        buckets = self.buckets
+        entry = (_ref(body), left, bottom, right, top)
+        key = id(body)
+        if i0 == i1 and j0 == j1:
+            # Most bodies fit inside one cell; skip the nested range machinery.
+            cell = (i0, j0)
+            bucket = buckets.get(cell)
+            if bucket is None:
+                buckets[cell] = {key: entry}
+            else:
+                bucket[key] = entry
+            return
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                cell = (i, j)
+                bucket = buckets.get(cell)
+                if bucket is None:
+                    bucket = {}
+                    buckets[cell] = bucket
+                bucket[key] = entry
 
     def insert_bodies(self, bodies):
         """Insert one or more bodies into every cell their AABB overlaps."""
-        buckets = self.buckets
+        insert = self.insert
         for body in bodies:
-            left, bottom, right, top = body.aabb
-            (i0, j0) = self._hash(left, bottom)
-            (i1, j1) = self._hash(right, top)
-            for i in range(i0, i1 + 1):
-                for j in range(j0, j1 + 1):
-                    key = (i, j)
-                    bucket = buckets.get(key)
-                    if bucket is None:
-                        bucket = _WeakSet()
-                        buckets[key] = bucket
-                    bucket.add(body)
+            insert(body)
 
     def remove_body(self, body):
         """Remove a body from the cells its AABB overlaps.
 
         Best-effort: it uses the body's *current* AABB, so callers that have
-        moved a body should ``rebuild()`` afterward. Missing cells and bodies
-        that were already collected are ignored (the weak buckets also drop
-        any dead bodies on their own).
+        moved a body should ``rebuild()`` afterward. Missing cells are ignored.
         """
         left, bottom, right, top = body.aabb
         (i0, j0) = self._hash(left, bottom)
         (i1, j1) = self._hash(right, top)
         buckets = self.buckets
+        key = id(body)
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                cell = (i, j)
+                bucket = buckets.get(cell)
+                if bucket is None:
+                    continue
+                bucket.pop(key, None)
+                if not bucket:
+                    del buckets[cell]
+
+    def _fill_cells(self, out, aabb, i0, j0, i1, j1):
+        """Add bodies in cells ``i0..i1``/``j0..j1`` whose AABB overlaps ``aabb``."""
+        aleft, abottom, aright, atop = aabb
+        buckets = self.buckets
+        if i0 == i1 and j0 == j1:
+            # Most bodies fit inside one cell; skip the nested range machinery.
+            bucket = buckets.get((i0, j0))
+            if bucket is None:
+                return
+            for ref, bleft, bbottom, bright, btop in bucket.values():
+                if bleft < aright and bright > aleft and btop > abottom and bbottom < atop:
+                    body = ref()
+                    if body is not None:
+                        out.add(body)
+            return
         for i in range(i0, i1 + 1):
             for j in range(j0, j1 + 1):
                 bucket = buckets.get((i, j))
                 if bucket is None:
                     continue
-                bucket.discard(body)
-                if not bucket:
-                    del buckets[(i, j)]
-
-    def _fill(self, out, aabb):
-        aleft, abottom, aright, atop = aabb
-        (i0, j0) = self._hash(aleft, abottom)
-        (i1, j1) = self._hash(aright, atop)
-        buckets = self.buckets
-        for i in range(i0, i1 + 1):
-            for j in range(j0, j1 + 1):
-                bucket = buckets.get((i, j), ())
-                for body in bucket:
-                    bleft, bbottom, bright, btop = body.aabb
+                for ref, bleft, bbottom, bright, btop in bucket.values():
                     if (bleft < aright and bright > aleft
                             and btop > abottom and bbottom < atop):
-                        out.add(body)
+                        body = ref()
+                        if body is not None:
+                            out.add(body)
 
     def query_aabb(self, aabb):
         """Return the bodies whose AABB overlaps ``aabb`` (a set)."""
         hits = set()
-        self._fill(hits, aabb)
-        return hits
-
-    def _query_reuse(self, aabb):
-        hits = self._hits
-        hits.clear()
-        self._fill(hits, aabb)
+        i0, j0, i1, j1 = self._cells(aabb)
+        self._fill_cells(hits, aabb, i0, j0, i1, j1)
         return hits
 
 
@@ -360,9 +401,8 @@ class Space:
         self.terminal = -_math.inf if gravity == 0 else -gravity * 8
         self.drag = drag
 
-        # Space holds only weak references to bodies; when external references
-        # are lost, bodies are automatically removed from the simulation.
-        self._weak = True
+        # Space's registries and broadphase indexes hold bodies weakly: when
+        # external references are lost, a body leaves the simulation.
         self.bodies = _WeakSet()
         self.static_bodies = _WeakSet()
         self.sensors = _WeakSet()
@@ -381,14 +421,11 @@ class Space:
         self._static_hash = SpatialHash(cell_size)
         self._sensor_hash = SpatialHash(cell_size)
         self._dynamic_hash = SpatialHash(cell_size)
-
-        # Dynamic-vs-static dispatch (moves only the first body).
-        self._static_funcs = {
-            (_BOX, _BOX): self._resolve_static,
-            (_BOX, _CIRCLE): self._resolve_static,
-            (_CIRCLE, _BOX): self._resolve_static,
-            (_CIRCLE, _CIRCLE): self._resolve_static,
-        }
+        # Registry sizes at the last (re)build. When a body that only ``Space``
+        # referenced weakly is collected, the persistent hashes still hold its
+        # dead entry; a mismatch triggers one bulk rebuild at the next step.
+        self._static_count = 0
+        self._sensor_count = 0
 
     def add(self, *bodies):
         """Add bodies, classifying each as a sensor, static body or dynamic.
@@ -397,15 +434,23 @@ class Space:
         body static and a numeric one makes it dynamic. Bulk use, e.g. from an
         ECS query, is ``space.add(*bodies)``.
         """
+        static = []
+        sensors = []
         for body in bodies:
             if body.sensor:
-                self.sensors.add(body)
-                self._sensor_hash.insert_bodies((body,))
+                sensors.append(body)
             elif body.mass is None:
-                self.static_bodies.add(body)
-                self._static_hash.insert_bodies((body,))
+                static.append(body)
             else:
                 self.bodies.add(body)
+        if sensors:
+            self.sensors.update(sensors)
+            self._sensor_hash.insert_bodies(sensors)
+        if static:
+            self.static_bodies.update(static)
+            self._static_hash.insert_bodies(static)
+        self._static_count = len(self.static_bodies)
+        self._sensor_count = len(self.sensors)
 
     def remove(self, *bodies):
         """Remove bodies from the registries and the broadphase."""
@@ -425,6 +470,9 @@ class Space:
                 self._static_hash.remove_body(body)
             else:
                 self.bodies.discard(body)
+                self._dynamic_hash.remove_body(body)
+        self._static_count = len(self.static_bodies)
+        self._sensor_count = len(self.sensors)
 
     def clear(self):
         """Remove every body and empty the broadphase hashes."""
@@ -436,6 +484,8 @@ class Space:
         self._dynamic_hash.clear()
         self._touching.clear()
         self.events.clear()
+        self._static_count = 0
+        self._sensor_count = 0
 
     def query_aabb(self, aabb, dynamic=False):
         """Broadphase query: the bodies whose AABB overlaps ``aabb``.
@@ -457,11 +507,17 @@ class Space:
         return hits
 
     def rebuild(self):
-        """Re-index static and sensor bodies after moving them by hand."""
+        """Re-index static and sensor bodies after moving them by hand.
+
+        Also drops entries whose bodies have been collected and refills the
+        cached AABBs.
+        """
         self._static_hash.clear()
         self._static_hash.insert_bodies(self.static_bodies)
         self._sensor_hash.clear()
         self._sensor_hash.insert_bodies(self.sensors)
+        self._static_count = len(self.static_bodies)
+        self._sensor_count = len(self.sensors)
 
     ##########################
     # Combined check/response
@@ -474,7 +530,10 @@ class Space:
 
     @staticmethod
     def _resolve_static(a, b):
-        hit = _detect(a, b)
+        if a.typeid == _CIRCLE and b.typeid == _BOX:
+            hit = _contact_circle_box(a, b)
+        else:
+            hit = _detect(a, b)
         if hit is None:
             return None
         nx, ny, depth = hit
@@ -484,7 +543,10 @@ class Space:
 
     @staticmethod
     def _resolve_dynamic(a, b):
-        hit = _detect(a, b)
+        if a.typeid == _CIRCLE and b.typeid == _CIRCLE:
+            hit = _contact_circle_circle(a, b)
+        else:
+            hit = _detect(a, b)
         if hit is None:
             return None
         nx, ny, overlap = hit
@@ -518,34 +580,62 @@ class Space:
         terminal = self.terminal
         drag = self.drag
 
-        # First, update all positions:
-        for body in self.bodies:
-            body.x += body.velx
-            body.y += body.vely
-            body.velx *= drag
-            body.vely *= drag
-            body.vely = max(body.vely - gravity * body.mass, terminal)
-
-        # Re-bucket the moving bodies so the broadphase matches their new
-        # positions. Static bodies stay in their own hash, built once.
+        # Empty the per-step hash first; it is rebuilt from the current
+        # positions below, so stale cells never accumulate.
         dynamic_hash = self._dynamic_hash
         dynamic_hash.clear()
-        dynamic_hash.insert_bodies(self.bodies)
 
-        static_funcs = self._static_funcs
-        query_static = self._static_hash._query_reuse
-        query_dynamic = dynamic_hash._query_reuse
-        query_sensor = self._sensor_hash._query_reuse
+        # First, update all positions and re-bucket each body as it settles.
+        # With no gravity the terminal clamp is a no-op (``terminal`` is -inf),
+        # so that whole tail is skipped.
+        insert = dynamic_hash.insert
+        if gravity == 0:
+            for body in self.bodies:
+                body.x += body.velx
+                body.y += body.vely
+                if drag != 1:
+                    body.velx *= drag
+                    body.vely *= drag
+                insert(body, body.aabb)
+        else:
+            for body in self.bodies:
+                body.x += body.velx
+                body.y += body.vely
+                body.velx *= drag
+                body.vely *= drag
+                body.vely = max(body.vely - gravity * body.mass, terminal)
+                insert(body, body.aabb)
+
+        # The persistent hashes cache AABBs at insertion. If a weakly held body
+        # was collected since the last step, one bulk rebuild drops its entry.
+        if len(self.static_bodies) != self._static_count or len(self.sensors) != self._sensor_count:
+            self.rebuild()
+
+        static_hash = self._static_hash
+        sensor_hash = self._sensor_hash
+        resolve_static = self._resolve_static
         resolve_dynamic = self._resolve_dynamic
+        cells = static_hash._cells
+        fill_static = static_hash._fill_cells
+        fill_dynamic = dynamic_hash._fill_cells
+        fill_sensor = sensor_hash._fill_cells
+        static_hits = static_hash._hits
+        dynamic_hits = dynamic_hash._hits
+        sensor_hits = sensor_hash._hits
+        have_sensors = bool(self.sensors)
 
-        weak = self._weak
         previous = self._touching
         touching = {}
         events = []
 
         def record(contact, sensor, zone=False):
             a, b, nx, ny, depth = contact
-            key = _pair_key(a, b)
+            a_id = id(a)
+            b_id = id(b)
+            if a_id <= b_id:
+                key = (a_id, b_id)
+            else:
+                key = (b_id, a_id)
             if zone:
                 # Zone edges are tracked apart from solid contacts between the
                 # same pair, so one cannot mask the other's "end".
@@ -556,31 +646,41 @@ class Space:
         # Next, handle collision response. Solid contacts are only reported
         # when a body opts in via ``report`` (sensors always report, below).
         for body in self.bodies:
-            body_type = body.typeid
+            body_id = id(body)
             aabb = body.aabb
             body_reports = body.report
+            # The three hashes share the space's cell size, so the cell range is
+            # computed once and reused for all of them.
+            i0, j0, i1, j1 = cells(aabb)
 
-            for static_body in query_static(aabb):
-                contact = static_funcs[(body_type, static_body.typeid)](body, static_body)
+            static_hits.clear()
+            fill_static(static_hits, aabb, i0, j0, i1, j1)
+            for static_body in static_hits:
+                contact = resolve_static(body, static_body)
                 if contact is not None and (body_reports or static_body.report):
                     record(contact, False)
 
             # Dynamic-vs-dynamic, resolved once per unordered pair.
-            for other in query_dynamic(aabb):
-                if other is body or id(body) >= id(other):
+            dynamic_hits.clear()
+            fill_dynamic(dynamic_hits, aabb, i0, j0, i1, j1)
+            for other in dynamic_hits:
+                if other is body or body_id >= id(other):
                     continue
                 contact = resolve_dynamic(body, other)
                 if contact is not None and (body_reports or other.report):
                     record(contact, False)
 
             # Non-solid sensors only report; they never move anything.
-            for sensor in query_sensor(aabb):
-                hit = _detect(body, sensor)
-                if hit is not None:
-                    record((body, sensor) + hit, True)
+            if have_sensors:
+                sensor_hits.clear()
+                fill_sensor(sensor_hits, aabb, i0, j0, i1, j1)
+                for sensor in sensor_hits:
+                    hit = _detect(body, sensor)
+                    if hit is not None:
+                        record((body, sensor) + hit, True)
 
             # A proximity zone reports overlaps with other dynamic bodies; it
-            # is never solid, so nothing here is resolved. ``query_dynamic`` is
+            # is never solid, so nothing here is resolved. ``dynamic_hits`` is
             # safe to reuse: the resolution loop above already consumed it.
             #
             # Two zoned bodies overlapping would each report the pair, so only
@@ -588,23 +688,32 @@ class Space:
             # begin/stay/end edges stay symmetric.
             trigger = body.trigger
             if trigger:
-                body_id = id(body)
-                for other in query_dynamic(_grow(aabb, trigger)):
+                zone = _grow(aabb, trigger)
+                zi0, zj0, zi1, zj1 = cells(zone)
+                dynamic_hits.clear()
+                fill_dynamic(dynamic_hits, zone, zi0, zj0, zi1, zj1)
+                for other in dynamic_hits:
                     if other is body or (other.trigger and id(other) < body_id):
                         continue
                     hit = _detect_zone(body, other, trigger)
                     if hit is not None:
                         record((body, other) + hit, True, zone=True)
 
-        # Pairs that were touching last step but are not anymore.
-        for key, info in previous.items():
-            if key in touching:
-                continue
-            a, b, nx, ny, depth, sensor = info
+        # Pairs that were touching last step but are not anymore. The set
+        # difference keeps the common no-exit case out of a Python loop over
+        # every tracked pair.
+        for key in previous.keys() - touching.keys():
+            a, b, nx, ny, depth, sensor = previous[key]
             a, b = a(), b()
             if a is None or b is None:
                 continue
             events.append(Contact(a, b, nx, ny, depth, sensor, "end"))
+
+        # Do not leave the reusable query sets populated between steps: they
+        # hold strong references to bodies and would defeat weak removal.
+        static_hits.clear()
+        dynamic_hits.clear()
+        sensor_hits.clear()
 
         self._touching = touching
         self.events = events
