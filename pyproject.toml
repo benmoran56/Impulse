@@ -9,10 +9,12 @@ description = "An extremely simple, single-file, pure Python physics library for
 readme = "README.rst"
 requires-python = ">=3.9"
 authors = [{ name = "Benjamin Moran" }]
+license = { text = "MIT" }
 keywords = ["physics", "2d", "games", "collision", "rigid-body"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Games/Entertainment",
+    "License :: OSI Approved :: MIT License",
 ]
 
 [project.optional-dependencies]

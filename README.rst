@@ -108,6 +108,7 @@ Project layout
     benchmark.py   the benchmark suite (see below)
     tests/         the pytest suite
     pyproject.toml packaging and tool configuration
+    LICENSE        MIT license
 
 Running the tests
 =================
