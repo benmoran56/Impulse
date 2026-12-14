@@ -31,6 +31,14 @@ class Contact(NamedTuple):
     sensor: bool
     phase: str
 
+    def other(self, body):
+        """Return the other body in this contact, or ``None`` if ``body`` is not part of it."""
+        if self.a is body:
+            return self.b
+        if self.b is body:
+            return self.a
+        return None
+
 
 class Body:
     """Shared state for every impulse body.
@@ -568,7 +576,7 @@ class Space:
         that is touching (``phase`` of ``"begin"`` the first step it touches,
         then ``"stay"``) plus one per tracked pair that stopped touching since
         the previous step (``phase == "end"``, carrying the last known
-        normal/depth).
+        normal/depth). The events list is also returned.
 
         A pair is tracked when either body is a sensor (``sensor = True``), has
         opted in with ``report = True``, or one of them carries a ``trigger``
@@ -628,18 +636,15 @@ class Space:
         touching = {}
         events = []
 
-        def record(contact, sensor, zone=False):
+        def record(contact, sensor, zone=False, a_id=None, b_id=None):
             a, b, nx, ny, depth = contact
-            a_id = id(a)
-            b_id = id(b)
-            if a_id <= b_id:
-                key = (a_id, b_id)
-            else:
-                key = (b_id, a_id)
-            if zone:
-                # Zone edges are tracked apart from solid contacts between the
-                # same pair, so one cannot mask the other's "end".
-                key = (*key, True)
+            if a_id is None:
+                a_id, b_id = id(a), id(b)
+            if a_id > b_id:
+                a_id, b_id = b_id, a_id
+            # Zone edges are tracked apart from solid contacts between the
+            # same pair, so one cannot mask the other's "end".
+            key = (a_id, b_id, True) if zone else (a_id, b_id)
             events.append(Contact(a, b, nx, ny, depth, sensor, "stay" if key in previous else "begin"))
             touching[key] = (_ref(a), _ref(b), nx, ny, depth, sensor)
 
@@ -658,17 +663,18 @@ class Space:
             for static_body in static_hits:
                 contact = resolve_static(body, static_body)
                 if contact is not None and (body_reports or static_body.report):
-                    record(contact, False)
+                    record(contact, False, a_id=body_id, b_id=id(static_body))
 
             # Dynamic-vs-dynamic, resolved once per unordered pair.
             dynamic_hits.clear()
             fill_dynamic(dynamic_hits, aabb, i0, j0, i1, j1)
             for other in dynamic_hits:
-                if other is body or body_id >= id(other):
+                other_id = id(other)
+                if other is body or body_id >= other_id:
                     continue
                 contact = resolve_dynamic(body, other)
                 if contact is not None and (body_reports or other.report):
-                    record(contact, False)
+                    record(contact, False, a_id=body_id, b_id=other_id)
 
             # Non-solid sensors only report; they never move anything.
             if have_sensors:
@@ -677,7 +683,7 @@ class Space:
                 for sensor in sensor_hits:
                     hit = _detect(body, sensor)
                     if hit is not None:
-                        record((body, sensor) + hit, True)
+                        record((body, sensor) + hit, True, a_id=body_id, b_id=id(sensor))
 
             # A proximity zone reports overlaps with other dynamic bodies; it
             # is never solid, so nothing here is resolved. ``dynamic_hits`` is
@@ -693,11 +699,12 @@ class Space:
                 dynamic_hits.clear()
                 fill_dynamic(dynamic_hits, zone, zi0, zj0, zi1, zj1)
                 for other in dynamic_hits:
-                    if other is body or (other.trigger and id(other) < body_id):
+                    other_id = id(other)
+                    if other is body or (other.trigger and other_id < body_id):
                         continue
                     hit = _detect_zone(body, other, trigger)
                     if hit is not None:
-                        record((body, other) + hit, True, zone=True)
+                        record((body, other) + hit, True, zone=True, a_id=body_id, b_id=other_id)
 
         # Pairs that were touching last step but are not anymore. The set
         # difference keeps the common no-exit case out of a Python loop over
@@ -717,3 +724,4 @@ class Space:
 
         self._touching = touching
         self.events = events
+        return events
