@@ -131,7 +131,7 @@ broadphase cost. It prints to stdout by default:
 
     python3 benchmark.py                    # every scenario
     python3 benchmark.py --scenario crowd   # a subset (comma-separated)
-    python3 benchmark.py --plot             # also write bench.png
+    python3 benchmark.py --plot             # show the charts in a window
     python3 benchmark.py --profile 1600     # cProfile the trigger crowd
 
 ``--plot`` needs matplotlib (``pip install matplotlib``, or

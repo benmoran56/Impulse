@@ -14,7 +14,7 @@ Usage
 -----
     python3 benchmark.py                    # every scenario, tables on stdout
     python3 benchmark.py --scenario crowd   # a subset (comma-separated)
-    python3 benchmark.py --plot             # also write bench.png
+    python3 benchmark.py --plot             # pop up a matplotlib window
     python3 benchmark.py --profile 1600     # cProfile the trigger crowd
 
 Every scene retains a strong reference to each body it adds: ``Space`` stores
@@ -44,7 +44,6 @@ MAX_STEPS = 200
 WARMUP = 50                      # steps before the fixed-round measurements
 ROUNDS = 5                       # fixed-round measurement rounds
 STEPS = 100                      # steps per fixed-round measurement
-PLOT_PATH = "bench.png"
 SCENARIOS = ("scaling", "stress", "hotel", "crowd", "wall")
 
 
@@ -296,16 +295,14 @@ def scenario_wall():
 
 # --- Plotting ----------------------------------------------------------------
 def plot(scaling_records, crowd_points):
-    """Write bench.png: scaling curve + capacity (top), crowd (bottom, if run)."""
+    """Show the charts in a matplotlib window: scaling curve + capacity
+    (top), crowd event path (bottom, if run)."""
     try:
-        import matplotlib
+        import matplotlib.pyplot as plt
     except ImportError:
-        print("\nmatplotlib is not available; skipping the chart "
+        print("\nmatplotlib is not available; skipping the charts "
               "(pip install matplotlib).")
         return
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
     def plain(value, _pos=None):
@@ -372,8 +369,7 @@ def plot(scaling_records, crowd_points):
         ax.legend()
 
     fig.tight_layout()
-    fig.savefig(PLOT_PATH, dpi=120)
-    print(f"\nwrote plot: {PLOT_PATH}")
+    plt.show()
 
 
 # --- Profiling ----------------------------------------------------------------
@@ -410,7 +406,7 @@ def main():
     parser.add_argument("--scenario", metavar="NAMES",
                         help="comma-separated subset of: " + ", ".join(SCENARIOS))
     parser.add_argument("--plot", action="store_true",
-                        help="also write bench.png (needs matplotlib)")
+                        help="show the charts in a matplotlib window")
     parser.add_argument("--profile", metavar="N", type=int, nargs="?",
                         const=1600, default=None,
                         help="cProfile the trigger crowd instead (default 1600)")
