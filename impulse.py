@@ -393,6 +393,47 @@ class SpatialHash:
                         if body is not None:
                             out.add(body)
 
+    def _fill_two(self, out, aabb, i0, j0, i1, j1, inner, iaabb):
+        """One cell pass filling two candidate sets at once.
+
+        Bodies whose cached AABB overlaps ``aabb`` go into ``out``; those whose
+        cached AABB *also* strictly overlaps ``iaabb`` are added to ``inner``
+        as well.  This lets a zoned body gather its (larger) zone candidates
+        and its (tighter) solid-contact candidates from a single scan instead
+        of paying for a second :meth:`_fill_cells`.  The strict-overlap test on
+        ``iaabb`` is the same one ``_fill_cells`` uses, so ``inner`` is exactly
+        the candidate set the legacy collision scan would have produced.
+        """
+        aleft, abottom, aright, atop = aabb
+        ileft, ibottom, iright, itop = iaabb
+        buckets = self.buckets
+        if i0 == i1 and j0 == j1:
+            bucket = buckets.get((i0, j0))
+            if bucket is None:
+                return
+            for ref, bleft, bbottom, bright, btop in bucket.values():
+                if bleft < aright and bright > aleft and btop > abottom and bbottom < atop:
+                    body = ref()
+                    if body is not None:
+                        out.add(body)
+                        if (bleft < iright and bright > ileft
+                                and btop > ibottom and bbottom < itop):
+                            inner.add(body)
+            return
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                bucket = buckets.get((i, j))
+                if bucket is None:
+                    continue
+                for ref, bleft, bbottom, bright, btop in bucket.values():
+                    if bleft < aright and bright > aleft and btop > abottom and bbottom < atop:
+                        body = ref()
+                        if body is not None:
+                            out.add(body)
+                            if (bleft < iright and bright > ileft
+                                    and btop > ibottom and bbottom < itop):
+                                inner.add(body)
+
     def query_aabb(self, aabb):
         """Return the bodies whose AABB overlaps ``aabb`` (a set)."""
         hits = set()
@@ -626,6 +667,7 @@ class Space:
         cells = static_hash._cells
         fill_static = static_hash._fill_cells
         fill_dynamic = dynamic_hash._fill_cells
+        fill_two = dynamic_hash._fill_two
         fill_sensor = sensor_hash._fill_cells
         static_hits = static_hash._hits
         dynamic_hits = dynamic_hash._hits
@@ -635,6 +677,9 @@ class Space:
         previous = self._touching
         touching = {}
         events = []
+        # Scratch set for the merged path's solid-contact candidates; local to
+        # this step, so it cannot retain bodies between steps.
+        collide_hits = set()
 
         def record(contact, sensor, zone=False, a_id=None, b_id=None):
             a, b, nx, ny, depth = contact
@@ -665,39 +710,35 @@ class Space:
                 if contact is not None and (body_reports or static_body.report):
                     record(contact, False, a_id=body_id, b_id=id(static_body))
 
-            # Dynamic-vs-dynamic, resolved once per unordered pair.
-            dynamic_hits.clear()
-            fill_dynamic(dynamic_hits, aabb, i0, j0, i1, j1)
-            for other in dynamic_hits:
-                other_id = id(other)
-                if other is body or body_id >= other_id:
-                    continue
-                contact = resolve_dynamic(body, other)
-                if contact is not None and (body_reports or other.report):
-                    record(contact, False, a_id=body_id, b_id=other_id)
-
-            # Non-solid sensors only report; they never move anything.
-            if have_sensors:
-                sensor_hits.clear()
-                fill_sensor(sensor_hits, aabb, i0, j0, i1, j1)
-                for sensor in sensor_hits:
-                    hit = _detect(body, sensor)
-                    if hit is not None:
-                        record((body, sensor) + hit, True, a_id=body_id, b_id=id(sensor))
-
-            # A proximity zone reports overlaps with other dynamic bodies; it
-            # is never solid, so nothing here is resolved. ``dynamic_hits`` is
-            # safe to reuse: the resolution loop above already consumed it.
-            #
-            # Two zoned bodies overlapping would each report the pair, so only
-            # the lower-id'd one does -- one relationship, one event, and the
-            # begin/stay/end edges stay symmetric.
             trigger = body.trigger
             if trigger:
+                # A zoned body does its entire dynamic broadphase in one pass.
+                # A single scan over the (larger) zone AABB fills both the
+                # zone-candidate set (``dynamic_hits``) and the tighter
+                # solid-contact set (``collide_hits``): ``_fill_two`` applies
+                # the same strict-overlap test ``_fill_cells`` uses against the
+                # body's own AABB, so ``collide_hits`` is exactly the set the
+                # separate collision scan in the branch below would have
+                # produced and solid resolution matches it bit for bit. The
+                # zone AABB is a superset of the body's, so no candidate is
+                # missed. Contacts are resolved once per unordered pair (lower
+                # id resolves); a mutually zoned pair is reported once (lower
+                # id reports) so begin/stay/end stay symmetric.
                 zone = _grow(aabb, trigger)
                 zi0, zj0, zi1, zj1 = cells(zone)
                 dynamic_hits.clear()
-                fill_dynamic(dynamic_hits, zone, zi0, zj0, zi1, zj1)
+                collide_hits.clear()
+                fill_two(dynamic_hits, zone, zi0, zj0, zi1, zj1, collide_hits, aabb)
+                # Solid contacts, resolved once per unordered pair.
+                for other in collide_hits:
+                    other_id = id(other)
+                    if other is body or body_id >= other_id:
+                        continue
+                    contact = resolve_dynamic(body, other)
+                    if contact is not None and (body_reports or other.report):
+                        record(contact, False, a_id=body_id, b_id=other_id)
+                # Proximity zone overlaps with other dynamic bodies. Non-solid,
+                # so nothing here is resolved or moved.
                 for other in dynamic_hits:
                     other_id = id(other)
                     if other is body or (other.trigger and other_id < body_id):
@@ -705,6 +746,27 @@ class Space:
                     hit = _detect_zone(body, other, trigger)
                     if hit is not None:
                         record((body, other) + hit, True, zone=True, a_id=body_id, b_id=other_id)
+            else:
+                # Dynamic-vs-dynamic, resolved once per unordered pair.
+                dynamic_hits.clear()
+                fill_dynamic(dynamic_hits, aabb, i0, j0, i1, j1)
+                for other in dynamic_hits:
+                    other_id = id(other)
+                    if other is body or body_id >= other_id:
+                        continue
+                    contact = resolve_dynamic(body, other)
+                    if contact is not None and (body_reports or other.report):
+                        record(contact, False, a_id=body_id, b_id=other_id)
+
+            # Non-solid sensors only report; they never move anything. This runs
+            # after resolution, so it observes settled positions.
+            if have_sensors:
+                sensor_hits.clear()
+                fill_sensor(sensor_hits, aabb, i0, j0, i1, j1)
+                for sensor in sensor_hits:
+                    hit = _detect(body, sensor)
+                    if hit is not None:
+                        record((body, sensor) + hit, True, a_id=body_id, b_id=id(sensor))
 
         # Pairs that were touching last step but are not anymore. The set
         # difference keeps the common no-exit case out of a Python loop over
