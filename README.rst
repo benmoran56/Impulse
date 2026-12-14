@@ -99,3 +99,60 @@ The hits are broadphase candidates -- an AABB overlap test, not a verified
 contact -- so re-test the shape when precision matters.
 
 
+
+Project layout
+==============
+::
+
+    impulse.py     the library (single module, no dependencies)
+    benchmark.py   the benchmark suite (see below)
+    tests/         the pytest suite
+    pyproject.toml packaging and tool configuration
+
+Running the tests
+=================
+The test suite is pytest-based and needs no installation:
+
+.. code-block:: console
+
+    python3 -m pytest
+
+(Or ``pip install -e .[test]`` first, if you prefer an installed package.)
+
+Benchmarking
+============
+``benchmark.py`` runs the benchmark suite: a body-count scaling curve with
+120 fps capacity, stress scenes at several cell sizes, a hotel-like small
+scene, a dense trigger-crowd event-path measurement and a static-wall
+broadphase cost. It prints to stdout by default:
+
+.. code-block:: console
+
+    python3 benchmark.py                    # every scenario
+    python3 benchmark.py --scenario crowd   # a subset (comma-separated)
+    python3 benchmark.py --plot             # also write bench.png
+    python3 benchmark.py --profile 1600     # cProfile the trigger crowd
+
+``--plot`` needs matplotlib (``pip install matplotlib``, or
+``pip install -e .[plot]``). Every scene keeps strong references to its
+bodies: ``Space`` stores bodies weakly, and an unretained body is collected
+before it is ever measured.
+
+Limitations
+===========
+Impulse is deliberately minimal; these limits are by design:
+
+* Collision response is positional only -- no impulses, restitution,
+  friction or momentum transfer, and a single solver pass (no iterative
+  stacking).
+* A fixed timestep is assumed: ``step()`` takes no ``dt``, and velocities
+  are in units of "per step".
+* ``drag`` is the *retained* velocity fraction: ``drag=1`` is frictionless,
+  while the default ``drag=0`` consumes all velocity every step.
+* Gravity is coupled to mass (``vely -= gravity * mass``), so acceleration
+  depends on the body's mass, and the terminal-velocity clamp is
+  ``-gravity * 8``.
+* No continuous collision detection: fast bodies can tunnel through thin
+  statics.
+* Bodies are held weakly: keep a strong reference or the body leaves the
+  simulation. This is intentional -- it pairs with GC/ECS worlds.
