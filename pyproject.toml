@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "impulse"
+version = "0.1.0"
+description = "An extremely simple, single-file, pure Python physics library for 2D games."
+readme = "README.rst"
+requires-python = ">=3.9"
+authors = [{ name = "Benjamin Moran" }]
+keywords = ["physics", "2d", "games", "collision", "rigid-body"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+test = ["pytest"]
+
+[tool.setuptools]
+py-modules = ["impulse"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
