@@ -101,3 +101,44 @@ def test_mutual_zone_pair_symmetric_begin_stay_end():
     ev = s.step()  # center 20 -> end
     assert len(ev) == 1 and ev[0].phase == "end" and ev[0].sensor
     assert s.step() == []
+
+
+def test_step_dt_accumulates_fixed_substeps():
+    # step(dt) runs floor(accumulated / FIXED_DT) substeps; velocities are in
+    # "per step" units, so a 2*FIXED_DT call advances a body two steps.
+    s = impulse.Space(drag=1)
+    body = impulse.Circle(0, 0, 4, mass=1)
+    body.vely = -1
+    s.add(body)
+    s.step(impulse.FIXED_DT)        # exactly one substep
+    assert body.y == -1
+    s.step(2 * impulse.FIXED_DT)    # exactly two substeps
+    assert body.y == -3
+
+
+def test_step_dt_below_fixed_accumulates_without_moving():
+    # A dt smaller than FIXED_DT runs no substep and returns no events, but
+    # keeps the partial time; the next call completes the step.
+    s = impulse.Space(drag=1)
+    body = impulse.Circle(0, 0, 4, mass=1)
+    body.vely = -1
+    s.add(body)
+    half = 0.5 * impulse.FIXED_DT
+    assert s.step(half) == []       # below FIXED_DT: no substep, no events
+    assert body.y == 0              # physics did not advance
+    s.step(half)                    # accumulator now == FIXED_DT: one substep
+    assert body.y == -1
+
+
+def test_step_dt_begin_survives_early_substep_contact():
+    # Net-change semantics: a pair that begins touching in an EARLY substep of
+    # a multi-substep call must still report "begin" (not be lost to "stay").
+    s = impulse.Space(drag=1)
+    sensor = impulse.Circle(0, 0, 10, mass=None, sensor=True)
+    mover = impulse.Circle(15, 0, 4, mass=1)
+    mover.velx = -4
+    s.add(sensor, mover)
+    events = s.step(2 * impulse.FIXED_DT)  # enters during substep 1, stays in 2
+    begins = [e for e in events if e.phase == "begin"]
+    stays = [e for e in events if e.phase == "stay"]
+    assert len(begins) == 1 and len(stays) == 0

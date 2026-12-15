@@ -9,6 +9,10 @@ from typing import NamedTuple
 _BOX = 0
 _CIRCLE = 1
 
+#: Fixed simulation timestep in seconds. ``step(dt=...)`` runs this many
+#: substeps per unit of accumulated real time; ``step()`` (no dt) runs one.
+FIXED_DT = 1.0 / 60.0
+
 
 #: A single contact reported by :meth:`Space.step` (see ``Space.events``).
 #:
@@ -449,6 +453,9 @@ class Space:
         # gravity the clamp would forbid downward motion entirely.
         self.terminal = -_math.inf if gravity == 0 else -gravity * 8
         self.drag = drag
+        # Real-time accumulator for ``step(dt=...)``: fixed ``FIXED_DT``
+        # substeps run as enough simulated time piles up. Unused by ``step()``.
+        self._accumulator = 0.0
 
         # Space's registries and broadphase indexes hold bodies weakly: when
         # external references are lost, a body leaves the simulation.
@@ -610,8 +617,23 @@ class Space:
     #   Simulation steps
     ##########################
 
-    def step(self, *_):
-        """Advance the simulation one step and record the tracked contacts.
+    def step(self, dt=None):
+        """Advance the simulation and record the tracked contacts.
+
+        Called with no argument this runs exactly one fixed step -- the
+        historical behaviour. Passing a real ``dt`` in seconds instead
+        accumulates time and runs as many fixed :data:`FIXED_DT` substeps as
+        it covers, so physics advances in real time at any frame rate::
+
+            space.step()            # one fixed step (60 Hz assumed)
+            space.step(1 / 60.0)    # one substep
+            space.step(1 / 30.0)    # two substeps
+
+        Events use net-change semantics per call: only the final substep
+        emits, compared against the contact state from before the call, so a
+        pair that begins touching part-way through still reports ``"begin"``.
+        When ``dt`` has not yet accumulated a full step this returns ``[]``
+        without advancing physics.
 
         Afterward ``self.events`` holds one :data:`Contact` per *tracked* pair
         that is touching (``phase`` of ``"begin"`` the first step it touches,
@@ -623,6 +645,26 @@ class Space:
         opted in with ``report = True``, or one of them carries a ``trigger``
         zone. Plain solid contacts are resolved but never reported, so a space
         full of walls stays quiet.
+        """
+        if dt is None:
+            return self._step_once(emit=True)
+
+        self._accumulator += dt
+        n = int(self._accumulator / FIXED_DT)
+        if n <= 0:
+            return []
+        for i in range(n):
+            events = self._step_once(emit=(i == n - 1))
+        self._accumulator -= n * FIXED_DT
+        return events
+
+    def _step_once(self, emit):
+        """Run a single fixed substep.
+
+        Physics (integration and contact resolution) always runs; contact
+        events are recorded and ``events``/``_touching`` updated only when
+        ``emit`` is true, so a multi-substep ``step(dt=...)`` reports the net
+        change of the whole call rather than of each substep.
         """
 
         gravity = self.gravity
@@ -652,7 +694,7 @@ class Space:
                 body.y += body.vely
                 body.velx *= drag
                 body.vely *= drag
-                body.vely = max(body.vely - gravity * body.mass, terminal)
+                body.vely = max(body.vely - gravity, terminal)
                 insert(body, body.aabb)
 
         # The persistent hashes cache AABBs at insertion. If a weakly held body
@@ -682,6 +724,8 @@ class Space:
         collide_hits = set()
 
         def record(contact, sensor, zone=False, a_id=None, b_id=None):
+            if not emit:
+                return
             a, b, nx, ny, depth = contact
             if a_id is None:
                 a_id, b_id = id(a), id(b)
@@ -768,22 +812,23 @@ class Space:
                     if hit is not None:
                         record((body, sensor) + hit, True, a_id=body_id, b_id=id(sensor))
 
-        # Pairs that were touching last step but are not anymore. The set
-        # difference keeps the common no-exit case out of a Python loop over
-        # every tracked pair.
-        for key in previous.keys() - touching.keys():
-            a, b, nx, ny, depth, sensor = previous[key]
-            a, b = a(), b()
-            if a is None or b is None:
-                continue
-            events.append(Contact(a, b, nx, ny, depth, sensor, "end"))
-
         # Do not leave the reusable query sets populated between steps: they
         # hold strong references to bodies and would defeat weak removal.
         static_hits.clear()
         dynamic_hits.clear()
         sensor_hits.clear()
 
-        self._touching = touching
-        self.events = events
+        if emit:
+            # Pairs that were touching last step but are not anymore. The set
+            # difference keeps the common no-exit case out of a Python loop over
+            # every tracked pair.
+            for key in previous.keys() - touching.keys():
+                a, b, nx, ny, depth, sensor = previous[key]
+                a, b = a(), b()
+                if a is None or b is None:
+                    continue
+                events.append(Contact(a, b, nx, ny, depth, sensor, "end"))
+
+            self._touching = touching
+            self.events = events
         return events

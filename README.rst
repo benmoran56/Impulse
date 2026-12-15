@@ -53,6 +53,11 @@ anything about the surrounding engine.
         if contact.phase == "begin":
             print(contact.a.type, "hit", contact.b.type, "depth", contact.depth)
 
+``step()`` advances one fixed ``FIXED_DT`` (1/60 s) step. To run physics in
+real time at any frame rate, pass the elapsed seconds instead:
+``space.step(dt)`` accumulates them and runs the corresponding number of
+substeps.
+
 Proximity zones
 ===============
 A body may also carry a ``trigger`` distance, which grows its own shape into a
@@ -146,13 +151,13 @@ Impulse is deliberately minimal; these limits are by design:
 * Collision response is positional only -- no impulses, restitution,
   friction or momentum transfer, and a single solver pass (no iterative
   stacking).
-* A fixed timestep is assumed: ``step()`` takes no ``dt``, and velocities
-  are in units of "per step".
+* Velocities are in "per step" units. ``step()`` runs one fixed ``FIXED_DT``
+  (1/60 s) substep; ``step(dt)`` runs as many substeps as the accumulated
+  real time covers.
 * ``drag`` is the *retained* velocity fraction: ``drag=1`` is frictionless,
   while the default ``drag=0`` consumes all velocity every step.
-* Gravity is coupled to mass (``vely -= gravity * mass``), so acceleration
-  depends on the body's mass, and the terminal-velocity clamp is
-  ``-gravity * 8``.
+* Gravity is mass-independent (``vely -= gravity``), so every body free-falls
+  at the same rate; the terminal-velocity clamp is ``-gravity * 8``.
 * No continuous collision detection: fast bodies can tunnel through thin
   statics.
 * Bodies are held weakly: keep a strong reference or the body leaves the

@@ -289,18 +289,27 @@ def test_default_drag_consumes_velocity_after_one_step():
 
 def test_gravity_applies_after_move_and_clamps_at_terminal():
     s = impulse.Space(gravity=1, drag=1)
-    heavy = impulse.Circle(0, 0, 4, mass=100)
-    s.add(heavy)
+    body = impulse.Circle(0, 0, 4, mass=1)
+    s.add(body)
     s.step()
-    assert heavy.y == 0 and heavy.vely == -8
+    # Position moves with the pre-gravity velocity (y stays 0 on the first
+    # step); gravity is then applied to velocity.
+    assert body.y == 0 and body.vely == -1
+    # vely accumulates under gravity until the terminal clamp (-gravity * 8)
+    # holds it at -8.
+    for _ in range(8):
+        s.step()
+    assert body.vely == -8
 
 
-def test_gravity_couples_to_mass():
+def test_gravity_is_mass_independent():
     s = impulse.Space(gravity=1, drag=1)
-    light = impulse.Circle(0, 0, 4, mass=3)
-    s.add(light)
+    light = impulse.Circle(0, 0, 4, mass=1)
+    heavy = impulse.Circle(100, 0, 4, mass=1000)
+    s.add(light, heavy)
     s.step()
-    assert light.y == 0 and light.vely == -3
+    # Free-fall acceleration is mass-independent: both gain the same velocity.
+    assert light.vely == -1 and heavy.vely == -1
 
 
 def test_gravity_zero_applies_no_terminal_clamp():
